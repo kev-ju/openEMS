@@ -21,6 +21,8 @@
 #include "operator_ext_dispersive.h"
 #include "FDTD/operator.h"
 
+class Operator_Ext_UPML;
+
 //! Operator extension for an n-term Debye dispersive material
 /*!
   eps_r(w) = eps_inf + sum_k d_eps_k / (1 + j w tau_k)
@@ -56,6 +58,16 @@
   S = sum_k d_k, V^(n+1) = Y/(1+S) of the raw voltage Y, and the single stored
   coefficient is the poles' share S/(1+S) of Y (v_share_ADE). See
   Engine_Ext_DebyeMaterial for the resulting update.
+
+  In a UPML the main update is that of the flux, and eq. (7.88) acts on the
+  displacement of the whole material, the poles included. With vv its
+  coefficient there and vi = dT/C (the UPML knows no cell losses), the total
+  decrement is
+
+      sum_k (W_k^(n+1) - vv W_k^n) = sum_k (W_k^(n+1) - W_k^n) + (1-vv) sum_k W_k^n
+
+  the last term with v_leak_ADE. So the UPML is matched to the material, not
+  to its eps_inf.
   */
 class Operator_Ext_DebyeMaterial : public Operator_Ext_Dispersive
 {
@@ -92,6 +104,11 @@ protected:
 
 	void DeleteArrays();
 
+	//! The voltage update coefficient vi of the edge; in a UPML, the one its flux update stands for.
+	//! \a leak returns the edge's value for v_leak_ADE.
+	double GetVoltCoeff(int n, const unsigned int pos[3],
+	                    const std::vector<const Operator_Ext_UPML*>& pml, double& leak) const;
+
 	//! Number of Debye poles.
 	/*!
 	  The base's m_Order is deliberately 1 and does not hold this: it counts the
@@ -118,6 +135,10 @@ protected:
 	//! the voltage grows or decays every timestep, and near 1 a float misses that by
 	//! more than a weak pole's S. Array setup: coeff[direction][index]
 	FDTD_FLOAT **v_share_ADE;
+
+	//! In a UPML the 1-vv of its voltage update, else 0; NULL if no cell needs it.
+	//! Array setup: coeff[direction][index]
+	FDTD_FLOAT **v_leak_ADE;
 };
 
 #endif // OPERATOR_EXT_DEBYEMATERIAL_H

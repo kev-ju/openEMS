@@ -21,6 +21,7 @@
 #include "operator_ext_debyematerial.h"
 #include "engine_ext_debyematerial.h"
 #include "operator_ext_cylinder.h"
+#include "operator_ext_upml.h"
 #include "../operator_cylinder.h"
 
 #include "tools/constants.h"
@@ -42,6 +43,7 @@ Operator_Ext_DebyeMaterial::Operator_Ext_DebyeMaterial(Operator* op) : Operator_
 	v_relax_ADE = NULL;
 	v_drive_ADE = NULL;
 	v_share_ADE = NULL;
+	v_leak_ADE = NULL;
 }
 
 Operator_Ext_DebyeMaterial::Operator_Ext_DebyeMaterial(Operator* op, Operator_Ext_DebyeMaterial* op_ext) : Operator_Ext_Dispersive(op,op_ext)
@@ -50,6 +52,7 @@ Operator_Ext_DebyeMaterial::Operator_Ext_DebyeMaterial(Operator* op, Operator_Ex
 	v_relax_ADE = NULL;
 	v_drive_ADE = NULL;
 	v_share_ADE = NULL;
+	v_leak_ADE = NULL;
 }
 
 void Operator_Ext_DebyeMaterial::DeleteArrays()
@@ -77,6 +80,12 @@ void Operator_Ext_DebyeMaterial::DeleteArrays()
 			delete[] v_share_ADE[n];
 	delete[] v_share_ADE;
 	v_share_ADE = NULL;
+
+	if (v_leak_ADE!=NULL)
+		for (int n=0; n<3; ++n)
+			delete[] v_leak_ADE[n];
+	delete[] v_leak_ADE;
+	v_leak_ADE = NULL;
 }
 
 Operator_Ext_DebyeMaterial::~Operator_Ext_DebyeMaterial()
@@ -88,6 +97,22 @@ Operator_Ext_DebyeMaterial::~Operator_Ext_DebyeMaterial()
 Operator_Extension* Operator_Ext_DebyeMaterial::Clone(Operator* op)
 {
 	return new Operator_Ext_DebyeMaterial(op, this);
+}
+
+// the edge's voltage update coefficient, and the share of the polarization a UPML removes per timestep
+double Operator_Ext_DebyeMaterial::GetVoltCoeff(int n, const unsigned int pos[3],
+                                                const std::vector<const Operator_Ext_UPML*>& pml,
+                                                double& leak) const
+{
+	const double vi = m_Op->GetVI(n, pos[0], pos[1], pos[2]);
+	double keep;
+	for (const Operator_Ext_UPML* ext : pml)
+		if ((vi!=0) && ext->UpdatesEdge(n, pos, keep))
+		{
+			leak = 1.0 - keep;
+			return m_Op->GetTimestep()/m_Op->GetEC(Operator::EC_CAP, n, pos);
+		}
+	return vi;
 }
 
 bool Operator_Ext_DebyeMaterial::BuildExtension()
@@ -112,10 +137,17 @@ bool Operator_Ext_DebyeMaterial::BuildExtension()
 	struct Cells
 	{
 		std::vector<unsigned int> pos[3];
-		std::vector<FDTD_FLOAT> share[3];
+		std::vector<FDTD_FLOAT> share[3], leak[3];
 		std::vector<std::vector<FDTD_FLOAT> > relax[3], drive[3];
+		bool leaks = false;
 	};
 	std::atomic<bool> warn_once(true);
+
+	// built before the materials
+	std::vector<const Operator_Ext_UPML*> pml;
+	for (size_t n=0; n<m_Op->GetNumberOfExtentions(); ++n)
+		if (const auto* ext = dynamic_cast<const Operator_Ext_UPML*>(m_Op->GetExtension(n)))
+			pml.push_back(ext);
 
 	// the columns (x, y) on the build threads, their cells joined in the order of the columns;
 	// a column without a primitive of a Debye material in its bounding box has none
@@ -138,7 +170,7 @@ bool Operator_Ext_DebyeMaterial::BuildExtension()
 			relax[n].resize(m_PoleCount);
 			drive[n].resize(m_PoleCount);
 		}
-		double S[3];
+		double S[3], leak[3];
 
 		for (size_t col=begin; col<end; ++col)
 		{
@@ -161,6 +193,7 @@ bool Operator_Ext_DebyeMaterial::BuildExtension()
 				for (int n=0; n<3; ++n)
 				{
 					S[n] = 0.0;
+					leak[n] = 0.0;
 					for (int o=0; o<m_PoleCount; ++o)
 					{
 						relax[n][o] = 0.0;
@@ -172,13 +205,13 @@ bool Operator_Ext_DebyeMaterial::BuildExtension()
 					if (m_CC_R0_included && (n==2) && (pos[0]==0))
 						coord[1] = m_Op->GetDiscLine(1,0);
 
-					// the cell's own voltage update coefficient: it carries the cell
-					// losses and, at r==0 in cylindrical coords, the special case
+					// the cell's own voltage update coefficient: it carries the cell losses,
+					// the UPML and, at r==0 in cylindrical coords, the special case
 					double vi;
 					if (m_CC_R0_included && (n==2) && (pos[0]==0))
 						vi = m_Op_Cyl->m_Cyl_Ext->vi_R0[pos[2]];
 					else
-						vi = m_Op->GetVI(n,pos[0],pos[1],pos[2]);
+						vi = GetVoltCoeff(n,pos,pml,leak[n]);
 					if ((vi==0) || m_Op->IsLumpedEdge(n,pos))
 						continue;
 
@@ -229,6 +262,8 @@ bool Operator_Ext_DebyeMaterial::BuildExtension()
 				{
 					c.pos[n].push_back(pos[n]);
 					c.share[n].push_back(S[n]/(1.0 + S[n]));
+					c.leak[n].push_back(leak[n]);
+					c.leaks = c.leaks || ((S[n]>0) && (leak[n]!=0));
 					for (int o=0; o<m_PoleCount; ++o)
 					{
 						c.relax[n][o].push_back(relax[n][o]);
@@ -239,8 +274,12 @@ bool Operator_Ext_DebyeMaterial::BuildExtension()
 		}
 	});
 	size_t count = 0;
+	bool leaks = false;
 	for (size_t t=0; t<found.size(); ++t)
+	{
 		count += found[t].pos[0].size();
+		leaks = leaks || found[t].leaks;
+	}
 	if (count==0)
 		return false; //no active cell, drop this extension
 
@@ -258,6 +297,8 @@ bool Operator_Ext_DebyeMaterial::BuildExtension()
 	m_LM_pos[0] = new unsigned int*[3];
 
 	v_share_ADE = new FDTD_FLOAT*[3];
+	if (leaks)
+		v_leak_ADE = new FDTD_FLOAT*[3];
 	v_relax_ADE  = new FDTD_FLOAT**[m_PoleCount];
 	v_drive_ADE   = new FDTD_FLOAT**[m_PoleCount];
 	for (int o=0; o<m_PoleCount; ++o)
@@ -269,6 +310,8 @@ bool Operator_Ext_DebyeMaterial::BuildExtension()
 	{
 		m_LM_pos[0][n] = new unsigned int[count];
 		v_share_ADE[n] = new FDTD_FLOAT[count];
+		if (leaks)
+			v_leak_ADE[n] = new FDTD_FLOAT[count];
 		for (int o=0; o<m_PoleCount; ++o)
 		{
 			v_relax_ADE[o][n] = new FDTD_FLOAT[count];
@@ -286,6 +329,8 @@ bool Operator_Ext_DebyeMaterial::BuildExtension()
 		{
 			std::copy(c.pos[n].begin(), c.pos[n].end(), m_LM_pos[0][n]+offset);
 			std::copy(c.share[n].begin(), c.share[n].end(), v_share_ADE[n]+offset);
+			if (leaks)
+				std::copy(c.leak[n].begin(), c.leak[n].end(), v_leak_ADE[n]+offset);
 			for (int o=0; o<m_PoleCount; ++o)
 			{
 				std::copy(c.relax[n][o].begin(), c.relax[n][o].end(), v_relax_ADE[o][n]+offset);

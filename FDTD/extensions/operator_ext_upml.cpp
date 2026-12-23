@@ -481,6 +481,22 @@ bool Operator_Ext_UPML::BuildExtension()
 	return true;
 }
 
+// whether the PML updates this edge, and the share of its voltage kept per timestep (vv)
+bool Operator_Ext_UPML::UpdatesEdge(int n, const unsigned int pos[3], double& keep) const
+{
+	unsigned int l[3];
+	for (int a=0; a<3; ++a)
+	{
+		if ((pos[a]<m_StartPos[a]) || (pos[a]>=m_StartPos[a]+m_numLines[a]))
+			return false;
+		l[a] = pos[a] - m_StartPos[a];
+	}
+	if ((vvfo(n, l[0], l[1], l[2])==0) && (vvfn(n, l[0], l[1], l[2])==1))
+		return false;   // disabled, see BuildExtension()
+	keep = vv(n, l[0], l[1], l[2]);
+	return true;
+}
+
 Engine_Extension* Operator_Ext_UPML::CreateEngineExtention()
 {
 	Engine_Ext_UPML* eng_ext = new Engine_Ext_UPML(this);

@@ -288,11 +288,13 @@ struct Op_Dispersive
 	CM_GLOBAL const float* k_ext;     //!< v_ext_ADE (i_ext_ADE); Debye: v_drive_ADE per pole
 	CM_GLOBAL const float* k_lor;     //!< v_Lor_ADE (i_Lor_ADE)
 	CM_GLOBAL const float* share;     //!< Debye: v_share_ADE
+	CM_GLOBAL const float* leak;      //!< Debye: v_leak_ADE, if leaks
 	uint64_t sN;                      //!< the nodes of a component
 	uint64_t count;                   //!< the points
 	uint32_t poles;                   //!< Debye
 	int32_t lorentz;                  //!< a Lorentz pole, else Drude
 	int32_t mode;
+	int32_t leaks;                    //!< Debye: cells in a UPML
 
 	CM_FN void operator()(uint64_t p) const
 	{
@@ -323,6 +325,8 @@ struct Op_Dispersive
 					const uint64_t q = (k*3 + n)*count + p;
 					const float W = k_int[q]*pole[q] + k_ext[q]*f;
 					sum = sum + (W - pole[q]);
+					if (leaks)
+						sum = sum + leak[j]*pole[q];
 					pole[q] = W;
 				}
 				pre[j] = sum;

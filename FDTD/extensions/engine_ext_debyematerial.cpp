@@ -72,6 +72,7 @@ void Engine_Ext_DebyeMaterial::DoPreVoltageUpdatesImpl(EngType* eng, const Engin
 {
 	unsigned int **pos = m_Op_Ext_Deb->m_LM_pos[0];
 	int poles = m_Op_Ext_Deb->m_PoleCount;
+	FDTD_FLOAT* const* leak = m_Op_Ext_Deb->v_leak_ADE;
 
 	m_Index.at(0).ForEach(box, [&](size_t i)
 	{
@@ -85,6 +86,8 @@ void Engine_Ext_DebyeMaterial::DoPreVoltageUpdatesImpl(EngType* eng, const Engin
 				FDTD_FLOAT W = m_Op_Ext_Deb->v_relax_ADE[o][n][i]*volt_pole_ADE[o][n][i]
 				             + m_Op_Ext_Deb->v_drive_ADE[o][n][i]*volt;
 				pre += W - volt_pole_ADE[o][n][i];
+				if (leak!=NULL)   // the UPML keeps vv of the polarization too
+					pre += leak[n][i]*volt_pole_ADE[o][n][i];
 				volt_pole_ADE[o][n][i] = W;
 			}
 			volt_pre_ADE[n][i] = pre;
@@ -138,5 +141,12 @@ void Engine_Ext_DebyeMaterial::DoPostVoltageUpdatesBox(const Engine_Box& box, un
 
 size_t Engine_Ext_DebyeMaterial::BoxBytes() const
 {
-	return m_Op_Ext_Deb->m_LM_Count.at(0) * (3*sizeof(unsigned int) + 3*(3*m_Op_Ext_Deb->m_PoleCount + 3)*sizeof(FDTD_FLOAT));
+	const size_t poleCoeffs = 2*m_Op_Ext_Deb->m_PoleCount;   // v_relax_ADE, v_drive_ADE
+	const size_t poleStates = m_Op_Ext_Deb->m_PoleCount;   // volt_pole_ADE
+	const size_t edgeCoeffs = (m_Op_Ext_Deb->v_leak_ADE!=NULL) ? 2 : 1;   // v_share_ADE, v_leak_ADE
+	const size_t voltCorrections = 2;   // volt_pre_ADE, volt_ADE
+	const size_t edgeBytes = sizeof(FDTD_FLOAT) * (poleCoeffs + poleStates + edgeCoeffs + voltCorrections);
+	const size_t posBytes = 3*sizeof(unsigned int);   // m_LM_pos
+
+	return m_Op_Ext_Deb->m_LM_Count.at(0) * (posBytes + 3*edgeBytes);
 }

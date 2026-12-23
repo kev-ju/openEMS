@@ -74,6 +74,13 @@ public:
 
 	virtual void ShowStat(std::ostream &ostr) const;
 
+	//! Whether the PML updates the voltage \a n at \a pos, after BuildExtension()
+	/*!
+	  If so, \a keep is its coefficient vv in eq. (7.88), and the main coefficients of
+	  the edge are those of its flux, eq. (7.85).
+	  */
+	bool UpdatesEdge(int n, const unsigned int pos[3], double& keep) const;
+
 	//! Create the UPML
 	static bool Create_UPML(
 		Operator* op,
