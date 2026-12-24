@@ -325,5 +325,63 @@ class Test_XML_RoundTrip(unittest.TestCase):
         self.assertEqual(int(fdtd_el.get('CylinderCoords')), 1)
 
 
+class Test_PML_Grading(unittest.TestCase):
+    """The PML_Grading attribute, written by the Matlab/Octave function SetBoundaryCond."""
+
+    DEFAULT = '-log(1e-6)*log(2.5)/(2*dl*Z*(pow(2.5,W/dl)-1)) * pow(2.5, D/dl)'
+
+    def _voltages(self, grading=None):
+        """ Run a pulse in a channel that ends in two PMLs, return the voltages at a probe, None if the setup fails """
+        fdtd = openEMS(NrTS=1000, EndCriteria=0)
+        fdtd.SetGaussExcite(10e9, 9e9)
+        fdtd.SetBoundaryCond(['PEC', 'PEC', 'PMC', 'PMC', 'PML_6', 'PML_8'])
+        csx = ContinuousStructure()
+        fdtd.SetCSX(csx)
+        csx.GetGrid().SetDeltaUnit(1e-3)
+        for n, stop in enumerate((2, 2, 40)):
+            csx.GetGrid().SetLines(n, np.arange(stop + 1))
+        csx.AddExcitation('src', exc_type=0, exc_val=[1, 0, 0]).AddBox([0, 0, 15], [2, 2, 15])
+        csx.AddProbe('ut', p_type=0).AddBox([0, 1, 25], [2, 1, 25])
+        cwd = os.getcwd()   # Run() changes into the simulation path
+        with tempfile.TemporaryDirectory() as path:
+            fn = os.path.join(path, 'model.xml')
+            fdtd.Write2XML(fn)
+            if grading is not None:
+                tree = ET.parse(fn)
+                tree.find('FDTD/BoundaryCond').set('PML_Grading', grading)
+                tree.write(fn)
+            fdtd = openEMS()
+            if grading is None:   # must forget the function of another file
+                tree = ET.parse(fn)
+                tree.find('FDTD/BoundaryCond').set('PML_Grading', '0')
+                tree.write(fn + '.other')
+                fdtd.ReadFromXML(fn + '.other')
+            fdtd.ReadFromXML(fn)
+            fdtd.Write2XML(fn)   # must keep the attribute
+            self.assertEqual(ET.parse(fn).find('FDTD/BoundaryCond').get('PML_Grading'), grading)
+            try:
+                if fdtd.Run(path, verbose=0):
+                    return None
+            finally:
+                os.chdir(cwd)
+            return np.loadtxt(os.path.join(path, 'ut'), comments='%')[:, 1]
+
+    def test_function_is_used(self):
+        default = self._voltages()
+        np.testing.assert_array_equal(self._voltages(self.DEFAULT), default)
+        no_pml = self._voltages('0')
+        self.assertLess(np.max(np.abs(default[-20:])), 1e-2*np.max(np.abs(default)))
+        self.assertGreater(np.max(np.abs(no_pml[-20:])), 0.1*np.max(np.abs(no_pml)))
+
+    def test_bad_functions_fail(self):
+        self.assertIsNone(self._voltages('pow(2.5,'))
+        # would amplify; nan; undefined in the lower, in the upper PML, in one half of both
+        for grading in ('-' + self.DEFAULT, '1e999-1e999', 'sqrt(N-7)', 'sqrt(7-N)', 'sqrt(D-W/2)'):
+            with self.assertRaisesRegex(RuntimeError, 'negative or undefined conductivity'):
+                self._voltages(grading)
+        # defined up to the end of the PML
+        self.assertIsNotNone(self._voltages('(1-sqrt(1-pow(D/W,2)))/(dl*Z)'))
+
+
 if __name__ == '__main__':
     unittest.main()

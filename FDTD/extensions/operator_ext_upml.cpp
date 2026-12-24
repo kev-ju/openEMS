@@ -20,6 +20,10 @@
 #include "engine_ext_upml.h"
 #include "fparser.hh"
 
+#include <atomic>
+#include <cmath>
+#include <stdexcept>
+
 using namespace std;
 
 Operator_Ext_UPML::Operator_Ext_UPML(Operator* op) : Operator_Extension(op)
@@ -67,6 +71,9 @@ bool Operator_Ext_UPML::Create_UPML(Operator* op, const int ui_BC[6], const unsi
 {
 	int BC[6]={ui_BC[0],ui_BC[1],ui_BC[2],ui_BC[3],ui_BC[4],ui_BC[5]};
 	unsigned int size[6]={ui_size[0],ui_size[1],ui_size[2],ui_size[3],ui_size[4],ui_size[5]};
+
+	if (!Operator_Ext_UPML(op).SetGradingFunction(gradFunc))
+		return false;
 
 	//check if mesh is large enough to support the pml
 	for (int n=0; n<3; ++n)
@@ -260,9 +267,16 @@ bool Operator_Ext_UPML::SetGradingFunction(string func)
 	int res = grading.Parse(m_GradFunc.c_str(), "D,dl,W,Z,N");
 	if (res < 0) return true;
 
-	cerr << "Operator_Ext_UPML::SetGradingFunction: Warning, an error occurred parsing the pml grading function (see below) ..." << endl;
+	cerr << "Operator_Ext_UPML::SetGradingFunction: Error, can't parse the pml grading function (see below) ..." << endl;
 	cerr << func << "\n" << string(res, ' ') << "^\n" << grading.ErrorMsg() << "\n";
 	return false;
+}
+
+// nan where the grading function is undefined, e.g. the root of a negative number, for which fparser returns 0
+static double EvalGrading(FunctionParser& grading, const double* vars)
+{
+	const double kappa = grading.Eval(vars);
+	return grading.EvalError() ? NAN : kappa;
 }
 
 void Operator_Ext_UPML::CalcGradingKappa(FunctionParser& grading, int ny, unsigned int pos[3], double Zm, double kappa_v[3], double kappa_i[3])
@@ -286,7 +300,7 @@ void Operator_Ext_UPML::CalcGradingKappa(FunctionParser& grading, int ny, unsign
 				depth-=m_Op->GetEdgeLength(n,pos)/2;
 			double vars[5] = {depth, width/m_Size[2*n], width, Zm, (double)m_Size[2*n]};
 			if (depth>0)
-				kappa_v[n] = grading.Eval(vars);
+				kappa_v[n] = EvalGrading(grading, vars);
 			else
 				kappa_v[n]=0;
 			if (n==ny)
@@ -316,8 +330,8 @@ void Operator_Ext_UPML::CalcGradingKappa(FunctionParser& grading, int ny, unsign
 			if (n==ny)
 				depth+=m_Op->GetEdgeLength(n,pos)/2;
 			double vars[5] = {depth, width/(m_Size[2*n+1]), width, Zm, (double)m_Size[2*n+1]};
-			if (depth>0)
-				kappa_v[n] = grading.Eval(vars);
+			if ((depth>0) && (depth<=width))   // not behind the last line
+				kappa_v[n] = EvalGrading(grading, vars);
 			else
 				kappa_v[n]=0;
 			if (n==ny)
@@ -387,6 +401,7 @@ bool Operator_Ext_UPML::BuildExtension()
 			}
 	}
 
+	std::atomic<bool> badGrading(false);   // a negative conductivity amplifies, nan is undefined
 	// the columns (x, y) of the PML on the build threads, each with its own parser of the grading
 	m_Op->ParallelFor((size_t)m_numLines[0]*m_numLines[1], [&](unsigned int, size_t begin, size_t end) {
 		FunctionParser grading;
@@ -418,6 +433,9 @@ bool Operator_Ext_UPML::BuildExtension()
 							kappa_v[a] = gradV[n][a][loc_pos[a]];
 							kappa_i[a] = gradI[n][a][loc_pos[a]];
 						}
+					for (int a=0; a<3; ++a)
+						if (!(kappa_v[a]>=0))   // kappa_i is taken at the same depths
+							badGrading = true;
 					nP = (n+1)%3;
 					nPP = (n+2)%3;
 					// if eff_Mat[1] > 1e3 assume a metal and disable PML to continue a signal layer
@@ -478,6 +496,9 @@ bool Operator_Ext_UPML::BuildExtension()
 			}
 		}
 	});
+	if (badGrading)
+		throw std::runtime_error("the pml grading function gives a negative or undefined conductivity: "
+		                         + m_GradFunc);
 	return true;
 }
 

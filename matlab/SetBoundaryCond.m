@@ -41,7 +41,7 @@ function FDTD = SetBoundaryCond(FDTD, BC, varargin)
 %
 % or
 %
-%   FDTD = SetBoundaryCond(FDTD,BC,'PML_Grading','-log(1e-6)*log(2.5)/(2*dl*pow(2.5,W/dl)-1) * pow(2.5, D/dl) / Z');
+%   FDTD = SetBoundaryCond(FDTD,BC,'PML_Grading','-log(1e-6)*log(2.5)/(2*dl*Z*(pow(2.5,W/dl)-1)) * pow(2.5, D/dl)');
 %
 % 
 % openEMS matlab interface

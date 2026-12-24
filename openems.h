@@ -99,6 +99,8 @@ public:
 	void Set_BC_PML(int idx, unsigned int size);
 	int Get_PML_Size(int idx);
 	void Set_Mur_PhaseVel(int idx, double val);
+	//! Set the grading function of all PMLs, see Operator_Ext_UPML::SetGradingFunction(); empty for the default
+	void Set_PML_Grading(std::string func) {m_PML_Grading=func;}
 
 	//! Get information about external libs used by openEMS
 	static std::string GetExtLibsInfo(std::string prefix="\t");
@@ -192,6 +194,7 @@ protected:
 	bool SetupBoundaryConditions();
 	int m_BC_type[6];
 	unsigned int m_PML_size[6];
+	std::string m_PML_Grading;
 	double m_Mur_v_ph[6];
 
 	//! Setup local absorbing boundary conditions

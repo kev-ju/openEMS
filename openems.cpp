@@ -149,6 +149,7 @@ void openEMS::Reset()
 		m_PML_size[n] = 8;
 		m_Mur_v_ph[n] = 0;
 	}
+	m_PML_Grading.clear();
 }
 
 void openEMS::collectCommandLineArguments()
@@ -505,9 +506,7 @@ bool openEMS::SetupBoundaryConditions()
 
 
 	//create the upml
-	Operator_Ext_UPML::Create_UPML(FDTD_Op, m_BC_type, m_PML_size, string());
-
-	return true;
+	return Operator_Ext_UPML::Create_UPML(FDTD_Op, m_BC_type, m_PML_size, m_PML_Grading);
 }
 
 void openEMS::SetupAbsorbingSheets()
@@ -1116,6 +1115,9 @@ bool openEMS::Parse_XML_FDTDSetup(TiXmlElement* FDTD_Opts)
 		if (BC->QueryDoubleAttribute(mur_v_ph_names[n].c_str(),&dhelp) == TIXML_SUCCESS)
 			this->Set_Mur_PhaseVel(n, dhelp);
 
+	if (const char* grading = BC->Attribute("PML_Grading"))
+		this->Set_PML_Grading(grading);
+
 	TiXmlElement* m_Excite_Elem = FDTD_Opts->FirstChildElement("Excitation");
 	if (!m_Excite_Elem)
 	{
@@ -1255,6 +1257,8 @@ bool openEMS::Write2XML(TiXmlNode* rootNode)
 		if (m_Mur_v_ph[n]>0)
 			BC.SetAttribute("MUR_PhaseVelocity_" + bound_names[n], m_Mur_v_ph[n]);
 	}
+	if (!m_PML_Grading.empty())
+		BC.SetAttribute("PML_Grading", m_PML_Grading);
 	fdtd.InsertEndChild(BC);
 
 	main.InsertEndChild(fdtd);
@@ -1405,7 +1409,8 @@ int openEMS::SetupFDTD()
 	if (g_settings.GetMemoryCheck() && !CheckMemory())
 		return 2;
 
-	SetupBoundaryConditions();
+	if (!SetupBoundaryConditions())
+		return 2;
 
 	FDTD_Op->SetTimeStepMethod(m_TS_method);
 

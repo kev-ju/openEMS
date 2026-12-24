@@ -106,6 +106,8 @@ to what a user notices, in a few lines; the details belong in the commit.
   written file used the full timestep.
 - An end criteria of 0 (none, run all timesteps) read from an XML file, e.g.
   from Matlab/Octave, became the default -60 dB.
+- The `PML_Grading` option of the Matlab/Octave function `SetBoundaryCond` had no
+  effect. The example in its help text was wrong: with it the PML could amplify.
 - Python: an option passed as `False` to `Run()`, e.g. `debug_PEC=False`,
   silently disabled all options after it.
 - A node-interpolated B-field dump of a closed cylindrical mesh was zero on

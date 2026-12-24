@@ -59,6 +59,7 @@ public:
 			Z  = wave impedance at the current depth and position
 		example: SetGradingFunction(" -log(1e-6)*log(2.5)/(2*dl*Z*(pow(2.5,W/dl)-1)) * pow(2.5, D/dl) ");
 
+		It must be defined and not negative for 0 < D <= W, else BuildExtension() fails.
 		An empty function string will be ignored.
 	*/
 	virtual bool SetGradingFunction(std::string func);
@@ -74,7 +75,7 @@ public:
 
 	virtual void ShowStat(std::ostream &ostr) const;
 
-	//! Create the UPML
+	//! Create the UPML; returns false if \a gradFunc is no valid function
 	static bool Create_UPML(
 		Operator* op,
 		const int ui_BC[6],
