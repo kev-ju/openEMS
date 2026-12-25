@@ -164,6 +164,8 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 	size_t numCS = v_pos[0].size();
 	if (numCS==0)
 		return false;
+	if (m_f_max<=0)
+		cerr << "Operator_Ext_ConductingSheet::BuildExtension(): Warning: The excitation has no max. frequency, sheets thicker than the skin depth will have too little loss!" << endl;
 
 	m_LM_Count.push_back(numCS);
 	m_LM_Count.push_back(numCS);

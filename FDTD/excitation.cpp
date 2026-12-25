@@ -79,14 +79,14 @@ void Excitation::SetupDiracPulse(double fmax)
 {
 	m_Excit_Type = Excitation::DiracPulse;
 	m_SignalPeriod = 0;
-	m_f_max = fmax;
+	m_f_max = m_given_f_max = fmax;
 }
 
 void Excitation::SetupStepExcite(double fmax)
 {
 	m_Excit_Type = Excitation::Step;
 	m_SignalPeriod = 0;
-	m_f_max = fmax;
+	m_f_max = m_given_f_max = fmax;
 }
 
 void Excitation::SetupCustomExcite(string str, double f0, double fmax)
@@ -95,7 +95,7 @@ void Excitation::SetupCustomExcite(string str, double f0, double fmax)
 	m_CustomExc_Str = str;
 	m_f0 = f0;
 	m_SignalPeriod = 0;
-	m_f_max = fmax;
+	m_f_max = m_given_f_max = fmax;
 }
 
 bool Excitation::buildExcitationSignal(unsigned int maxTS)
@@ -231,7 +231,7 @@ void Excitation::CalcDiracPulsExcitation()
 	m_signal_curr[1]=1.0;
 
 	m_foi = 0;
-	m_f_max = 0;
+	m_f_max = m_given_f_max;
 
 	SetNyquistNum( 1 );
 }
@@ -251,7 +251,7 @@ void Excitation::CalcStepExcitation()
 	m_signal_curr[1]=1.0;
 
 	m_foi = 0;
-	m_f_max = 0;
+	m_f_max = m_given_f_max;
 
 	SetNyquistNum( 1 );
 }
@@ -282,7 +282,7 @@ void Excitation::CalcCustomExcitation(double f0, int nTS, string signal)
 		m_signal_curr[n] = fParse.Eval(vars);
 	}
 
-	m_f_max = f0;
+	m_f_max = (m_given_f_max>0) ? m_given_f_max : f0;
 	m_foi = f0;
 	SetNyquistNum( CalcNyquistNum(f0,m_dT) );
 }

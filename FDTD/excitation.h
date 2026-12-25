@@ -113,6 +113,8 @@ protected:
 
 	// max frequency
 	double m_f_max;
+	// max frequency given for a dirac, step or custom signal, which have none of their own
+	double m_given_f_max;
 	// frequency of interest
 	double m_foi;
 

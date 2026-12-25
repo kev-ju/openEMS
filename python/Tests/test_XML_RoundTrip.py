@@ -149,6 +149,24 @@ class Test_Write2XML(unittest.TestCase):
         exc_el = ET.parse(self.fn).getroot().find('FDTD/Excitation')
         self.assertEqual(int(exc_el.get('Type')), 1)
 
+    def test_max_freq_after_a_run(self):
+        # these signals have no max. frequency of their own: a run keeps the one given,
+        # a custom signal without it uses f0
+        cwd = os.getcwd()   # Run() changes into the simulation path
+        for name, args, f_max in (('Dirac', [5e9], 5e9), ('Step', [5e9], 5e9),
+                                  ('Custom', ['sin(t)', 1e9, 5e9], 5e9), ('Custom', ['sin(t)', 1e9, 0], 1e9)):
+            fdtd = openEMS(NrTS=10)
+            fdtd.SetCSX(_make_csx())
+            fdtd.SetBoundaryCond([0]*6)
+            getattr(fdtd, 'Set' + name + 'Excite')(*args)
+            with self.subTest(excitation=name, args=args), tempfile.TemporaryDirectory() as path:
+                try:
+                    fdtd.Run(path, setup_only=True, verbose=0)
+                finally:
+                    os.chdir(cwd)
+                fdtd.Write2XML(self.fn)
+                self.assertAlmostEqual(float(ET.parse(self.fn).getroot().find('FDTD').get('f_max')), f_max)
+
     def test_csx_structure_in_xml(self):
         self.fdtd.Write2XML(self.fn)
         root = ET.parse(self.fn).getroot()

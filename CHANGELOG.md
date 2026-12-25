@@ -125,6 +125,10 @@ to what a user notices, in a few lines; the details belong in the commit.
   steady state.
 - Python: a second `Run()` in the same script printed the timestep and other
   numbers of its setup with two decimals, e.g. `Timestep (s): 0.00` (#256).
+- Conducting sheets thicker than the skin depth had too little loss with a
+  Dirac or step excitation from Matlab/Octave, and from Python in a second
+  `Run()`. `SetDiracExcite` and `SetStepExcite` in Matlab/Octave take the max.
+  frequency as an optional parameter now.
 - `--disable-dumps` (`disable_dumps=True`) made a run with a frequency domain
   field dump fail at its end.
 - A series lumped RL element (no C) made the fields grow again late in a

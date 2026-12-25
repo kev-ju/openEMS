@@ -20,12 +20,14 @@
  1. Resistive film   sigma = 1e5 S/m,   t = 10 um  (t < skin depth, flat response)
  2. Thin copper      sigma = 5.8e7 S/m, t = 1 um   (t ~ skin depth at 10 GHz)
  3. Thick copper     sigma = 5.8e7 S/m, t = 18 um  (t >> skin depth, T ~ sqrt(f))
+ 4. Thick copper with a dirac pulse, in a second Run() of the same simulation
 
  Pass criteria (1 .. 10 GHz)
    case 1, 2 : |dB(T_fdtd) - dB(T_analytic)| < 0.25 dB,  |arg(T_fdtd / T_analytic)| < 10 deg
    case 3    : |dB(T_fdtd) - dB(T_analytic)| < 2.5 dB  (the model accuracy degrades
                for t >> skin depth, this guards against gross errors only)
    case 3    : T rises with frequency by 10 dB/decade (skin effect) within 2 dB
+   case 4    : |dB(T_fdtd) - dB(T_fdtd of case 3)| < 0.5 dB, the sheet model must know the max. frequency
 
  Tested with
   - python 3.13
@@ -58,10 +60,13 @@ f_stop  = 10e9
 freq    = np.linspace(f_start, f_stop, 91)
 
 
-def run(Sim_Path, sheet=None):
+def run(Sim_Path, sheet=None, dirac=False, nr_runs=1):
     """ Run the channel with an optional (conductivity, thickness) sheet and return Ex(freq) at the probe. """
     FDTD = openEMS(NrTS=20000, EndCriteria=1e-5)
-    FDTD.SetGaussExcite(0.5*(f_start + f_stop), 0.5*(f_stop - f_start))
+    if dirac:
+        FDTD.SetDiracExcite(f_stop)
+    else:
+        FDTD.SetGaussExcite(0.5*(f_start + f_stop), 0.5*(f_stop - f_start))
     FDTD.SetBoundaryCond(['PEC', 'PEC', 'PMC', 'PMC', 'PML_8', 'PML_8'])
 
     CSX = ContinuousStructure()
@@ -82,7 +87,8 @@ def run(Sim_Path, sheet=None):
         cs = CSX.AddConductingSheet('sheet', conductivity=sheet[0], thickness=sheet[1])
         cs.AddBox([0, 0, z_sheet], [width, width, z_sheet], priority=10)
 
-    FDTD.Run(Sim_Path, cleanup=True, exact_endcriteria=True)
+    for _ in range(nr_runs):
+        FDTD.Run(Sim_Path, cleanup=True, exact_endcriteria=True)
 
     # field probe file columns: t/s, Ex, Ey, Ez
     data = np.loadtxt(os.path.join(Sim_Path, 'et_trans'), comments='%')
@@ -132,6 +138,15 @@ slope = 20*np.log10(np.abs(T_fdtd[-1] / T_fdtd[0])) / np.log10(freq[-1] / freq[0
 print(f'Thick copper |T| slope: {slope:.1f} dB/decade (skin effect: 10 dB/decade)')
 assert abs(slope - 10) < 2, \
     f'FAIL [Thick copper]: |T| slope {slope:.1f} dB/decade, expected 10 +/- 2 dB/decade'
+
+### A dirac pulse has no max. frequency of its own: the sheet model needs the one given, in every run
+print('Running Thick copper with a dirac pulse...')
+Sim_Path = os.path.join(tempfile.gettempdir(), 'CondSheet_Dirac')
+T_dirac  = run(Sim_Path, cases[2][1:3], dirac=True, nr_runs=2) / run(Sim_Path, dirac=True)
+dB_diff  = np.max(np.abs(20*np.log10(np.abs(T_dirac / T_fdtd))))
+print(f'  max |dB difference| to the Gaussian pulse = {dB_diff:.3f} dB')
+assert dB_diff < 0.5, \
+    f'FAIL [Dirac pulse]: |T| deviates {dB_diff:.3f} dB from that with a Gaussian pulse, expected < 0.5 dB'
 
 print('PASS')
 
