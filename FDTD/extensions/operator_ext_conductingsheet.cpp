@@ -22,6 +22,7 @@
 
 #include "CSPropConductingSheet.h"
 
+#include <algorithm>
 #include <set>
 
 using std::cerr;
@@ -165,50 +166,40 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 	if (numCS==0)
 		return false;
 
-	m_LM_Count.push_back(numCS);
-	m_LM_Count.push_back(numCS);
-
-	m_Order	= 2;
+	m_Order	= numBranches;
 	m_volt_ADE_On = new bool[m_Order];
-	m_volt_ADE_On[0] = m_volt_ADE_On[1]=true;
 	m_curr_ADE_On = new bool[m_Order];
-	m_curr_ADE_On[0] = m_curr_ADE_On[1]=false;
-
 	m_volt_Lor_ADE_On = new bool[m_Order];
-	m_volt_Lor_ADE_On[0] = m_volt_Lor_ADE_On[1]=false;
 	m_curr_Lor_ADE_On = new bool[m_Order];
-	m_curr_Lor_ADE_On[0] = m_curr_Lor_ADE_On[1]=false;
 
 	m_LM_pos = new unsigned int**[m_Order];
-	m_LM_pos[0] = new unsigned int*[3];
-	m_LM_pos[1] = new unsigned int*[3];
-
 	v_int_ADE = new FDTD_FLOAT**[m_Order];
 	v_ext_ADE = new FDTD_FLOAT**[m_Order];
 
-	v_int_ADE[0] = new FDTD_FLOAT*[3];
-	v_ext_ADE[0] = new FDTD_FLOAT*[3];
-	v_int_ADE[1] = new FDTD_FLOAT*[3];
-	v_ext_ADE[1] = new FDTD_FLOAT*[3];
-
-	for (int n=0; n<3; ++n)
+	for (int o=0; o<m_Order; ++o)
 	{
-		m_LM_pos[0][n] = new unsigned int[numCS];
-		m_LM_pos[1][n] = new unsigned int[numCS];
-		for (size_t i=0; i<numCS; ++i)
+		m_LM_Count.push_back(numCS);
+		m_volt_ADE_On[o] = true;
+		m_curr_ADE_On[o] = false;
+		m_volt_Lor_ADE_On[o] = false;
+		m_curr_Lor_ADE_On[o] = false;
+
+		m_LM_pos[o] = new unsigned int*[3];
+		v_int_ADE[o] = new FDTD_FLOAT*[3];
+		v_ext_ADE[o] = new FDTD_FLOAT*[3];
+		for (int n=0; n<3; ++n)
 		{
-			m_LM_pos[0][n][i] = v_pos[n].at(i);
-			m_LM_pos[1][n][i] = v_pos[n].at(i);
+			m_LM_pos[o][n] = new unsigned int[numCS];
+			for (size_t i=0; i<numCS; ++i)
+				m_LM_pos[o][n][i] = v_pos[n].at(i);
+			v_int_ADE[o][n] = new FDTD_FLOAT[numCS]();
+			v_ext_ADE[o][n] = new FDTD_FLOAT[numCS]();
 		}
-		v_int_ADE[0][n]  = new FDTD_FLOAT[numCS];
-		v_int_ADE[1][n]  = new FDTD_FLOAT[numCS];
-		v_ext_ADE[0][n]  = new FDTD_FLOAT[numCS];
-		v_ext_ADE[1][n]  = new FDTD_FLOAT[numCS];
 	}
 
 	float w_stop = m_f_max*2*PI;
 	float Omega_max=0;
-	float G,L1,L2,R1,R2,Lmin;
+	float G, L[numBranches], R[numBranches];
 	float G0, w0;
 	float wtl; //width to length factor
 	float factor=1;
@@ -235,10 +226,6 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 				cerr << " --> max f: " << m_f_max << "Hz,  Conductivity: " << Conductivity(n, pos[0], pos[1], pos[2]) << "S/m, Thickness " << Thickness(n, pos[0], pos[1], pos[2])*1e6 << "um" << endl;
 				optParaPos = numOptPara-1;
 			}
-			v_int_ADE[0][n][i]=0;
-			v_ext_ADE[0][n][i]=0;
-			v_int_ADE[1][n][i]=0;
-			v_ext_ADE[1][n][i]=0;
 			if (t_dir>=0)
 			{
 				wtl = m_Op->GetEdgeLength(n,pos)/m_Op->GetNodeWidth(t_dir,pos);
@@ -249,29 +236,24 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 				if (tanDir(t_dir, tpos[0], tpos[1], tpos[2])<0)
 					factor = 2;
 
-				L1 = l1[optParaPos]/G0/w0*factor;
-				L2 = l2[optParaPos]/G0/w0*factor;
-				R1 = r1[optParaPos]/G0*factor;
-				R2 = r2[optParaPos]/G0*factor;
-				G = G0*g[optParaPos]/factor;
-
-				L1*=wtl;
-				L2*=wtl;
-				R1*=wtl;
-				R2*=wtl;
-				G/=wtl;
-
-				Lmin = L1;
-				if (L2<L1)
-					Lmin = L2;
-				const double ec[4] = {dT*dT/4.0*(16.0/Lmin + 1/L1 + 1/L2), G, 0, 0};
+				G = G0*g[optParaPos]/factor/wtl;
+				double invL = 0;
+				for (int o=0; o<m_Order; ++o)
+				{
+					L[o] = l[o][optParaPos]/G0/w0*factor*wtl;
+					R[o] = r[o][optParaPos]/G0*factor*wtl;
+					invL += 1/L[o];
+				}
+				const float Lmin = *std::min_element(L, L+m_Order);
+				const double ec[4] = {dT*dT/4.0*(16.0/Lmin + invL), G, 0, 0};
 				m_Op->SetEC(n, pos, (1u<<Operator::EC_CAP) | (1u<<Operator::EC_CON), ec);
 				m_Op->Calc_ECOperatorPos(n,pos);
 
-				v_int_ADE[0][n][i]=(2.0*L1-dT*R1)/(2.0*L1+dT*R1);
-				v_ext_ADE[0][n][i]=dT/(L1+dT*R1/2.0)*m_Op->GetVI(n,pos[0],pos[1],pos[2]);
-				v_int_ADE[1][n][i]=(2.0*L2-dT*R2)/(2.0*L2+dT*R2);
-				v_ext_ADE[1][n][i]=dT/(L2+dT*R2/2.0)*m_Op->GetVI(n,pos[0],pos[1],pos[2]);
+				for (int o=0; o<m_Order; ++o)
+				{
+					v_int_ADE[o][n][i]=(2.0*L[o]-dT*R[o])/(2.0*L[o]+dT*R[o]);
+					v_ext_ADE[o][n][i]=dT/(L[o]+dT*R[o]/2.0)*m_Op->GetVI(n,pos[0],pos[1],pos[2]);
+				}
 			}
 		}
 	}

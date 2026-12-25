@@ -154,6 +154,9 @@ to what a user notices, in a few lines; the details belong in the commit.
   curved sheets, instead of being modelled as a flat sheet. On a flat open
   polyhedron in a mesh plane, e.g. from an STL file, it gets the sheet model
   instead of PEC.
+- A conducting sheet had too much resistance far below the max. frequency, e.g.
+  2.6 times that of 18 um copper at 0.1 GHz with a pulse up to 20 GHz, and too
+  little reactance.
 
 ### Build
 
