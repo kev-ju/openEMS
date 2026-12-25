@@ -38,7 +38,9 @@ command = ['"' openEMS_bin '"' ' ' opts];
 
 if ~silent
     if (isunix && nargin>1)
-        command = [command ' 2>&1 | tee "' logfile '"'];
+        % a pipe ends with the exit code of tee: pass on that of openEMS (3), and the output (4) past it
+        command = ['{ { { ' command ' 2>&1; echo $? >&3; } | tee "' logfile '" >&4; } 3>&1 |' ...
+                   ' { read code; exit $code; }; } 4>&1'];
     end
 else
     command = [command ' > "' logfile '" 2>&1'];

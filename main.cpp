@@ -52,6 +52,7 @@ int main(int argc, const char* argv[])
 			return 1;
 		}
 		EC = FDTD.SetupFDTD();
+		if (EC==1) return 0; // --no-simulation, done
 		if (EC) return EC;
 		FDTD.RunFDTD();
 	}
