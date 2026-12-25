@@ -26,7 +26,7 @@
   And for the runs of CellModel, on operators with coefficients set by hand: one of
   them varies along a line, by less and by more than the cells of a run may differ.
   The coefficients that the model has for each cell, and the mean run lengths that
-  the fast axis is chosen by, follow by hand.
+  the fast axis is chosen by, follow by hand. And which runs of a PML are merged.
 
   Run through ctest, see test_engine_plan.cpp. Exits non-zero and prints
   "FAIL: ..." per failed check.
@@ -178,13 +178,35 @@ struct Case
 	}
 };
 
-// the extensions with the coefficients of a case
+// An operator on mesh lines at a distance of 1: all geometry factors are 1, m is the coefficient of the curl
+struct TestOperator
+{
+	ContinuousStructure csx;
+	Excitation exc;
+	std::unique_ptr<Operator> op;
+
+	explicit TestOperator(const unsigned int num[3]) : op(Operator::New())
+	{
+		csx.GetGrid()->SetDeltaUnit(1);
+		for (int n=0; n<3; ++n)
+			for (unsigned int i=0; i<num[n]; ++i)
+				csx.GetGrid()->AddDiscLine(n, i);
+		exc.SetupDiracPulse(1e6);
+		op->SetExcitationSignal(&exc);
+		op->SetEngineType(Engine_Types::CPU);
+		op->SetGeometryCSX(&csx);
+		op->CalcECOperator();
+	}
+};
+
+// the extensions with the coefficients of a case, the UPML on the lines first to last of its axis
 struct TestUPML : public Operator_Ext_UPML
 {
-	TestUPML(Operator* op, const Case& t) : Operator_Ext_UPML(op)
+	TestUPML(Operator* op, const Case& t, unsigned int first, unsigned int last) : Operator_Ext_UPML(op)
 	{
 		unsigned int start[3] = {0, 0, 0}, num[3] = {t.num[0], t.num[1], t.num[2]}, stop[3] = {num[0]-1, num[1]-1, num[2]-1};
-		start[t.axis] = t.StartUPML();
+		start[t.axis] = first;
+		stop[t.axis] = last;
 		SetRange(start, stop);
 		ArrayLib::ArrayNIJK<FDTD_FLOAT>* arrays[6] = {&vv, &vvfo, &vvfn, &ii, &iifo, &iifn};
 		for (int k=0; k<6; ++k)
@@ -239,6 +261,7 @@ struct TestModel : public CellModel
 	// the component (f, n) as on a machine with 12 threads or more: from two parts, the first with one line along S
 	const CellModel_Component& BuildInParts(int f, int n, int F, int S, int M)
 	{
+		m_MergeBesideLong = true;
 		m_F = F;
 		m_S = S;
 		m_M = M;
@@ -285,19 +308,8 @@ static void TestRuns(const Case& t)
 		std::cerr << "FAIL: coefficient " << t.coeff << " along " << "xyz"[t.axis] << ": " << what << std::endl;
 		++g_failures;
 	};
-	// lines at a distance of 1: all geometry factors are 1, m is the coefficient of the curl
-	ContinuousStructure csx;
-	csx.GetGrid()->SetDeltaUnit(1);
-	for (int n=0; n<3; ++n)
-		for (unsigned int i=0; i<t.num[n]; ++i)
-			csx.GetGrid()->AddDiscLine(n, i);
-	Excitation exc;
-	exc.SetupDiracPulse(1e6);
-	std::unique_ptr<Operator> op(Operator::New());
-	op->SetExcitationSignal(&exc);
-	op->SetEngineType(Engine_Types::CPU);
-	op->SetGeometryCSX(&csx);
-	op->CalcECOperator();
+	TestOperator mesh(t.num);
+	std::unique_ptr<Operator>& op = mesh.op;
 	t.ForEachNode([&](const unsigned int* p, size_t) {
 		for (int n=0; n<3; ++n)
 		{
@@ -308,7 +320,7 @@ static void TestRuns(const Case& t)
 		}
 	});
 	if (t.upml)
-		op->AddExtension(new TestUPML(op.get(), t));
+		op->AddExtension(new TestUPML(op.get(), t, t.StartUPML(), t.num[t.axis]-1));
 	if (t.disp)
 	{
 		op->AddExtension(new TestLorentz(op.get(), t));
@@ -365,6 +377,48 @@ static void TestRuns(const Case& t)
 		}
 }
 
+// Which runs of a PML the cpu engine merges: the ones shorter than 4 cells, or all if they are so on average. On lines
+// along x, each run with a coefficient of its own: 2 dispersive cells, a PML with 4 cells per run, one metal cell and a
+// PML with 3 cells per run.
+static void TestMerging()
+{
+	Case t(NONE);
+	std::vector<double> coeff;   // per cell
+	for (int length : {2, 1, 3, 2, 16, 4, 1, 1, 1, 5, 1, 1})
+		coeff.insert(coeff.end(), length, 1 + coeff.size());
+	t.num[0] = coeff.size();
+	TestOperator mesh(t.num);
+	std::unique_ptr<Operator>& op = mesh.op;
+	t.ForEachNode([&](const unsigned int* pos, size_t) {
+		for (int n=0; n<3; ++n)
+		{
+			op->SetVV(n, pos[0], pos[1], pos[2], 0);
+			op->SetVI(n, pos[0], pos[1], pos[2], 0);
+		}
+		op->SetIV(0, pos[0], pos[1], pos[2], coeff[pos[0]]);
+	});
+	op->AddExtension(new TestUPML(op.get(), t, 2, 29));
+	op->AddExtension(new TestUPML(op.get(), t, 31, t.num[0]-1));
+	Case dispersive(t);
+	dispersive.coeff = LAST_DRIVE;
+	dispersive.num[0] = 2;
+	op->AddExtension(new TestLorentz(op.get(), dispersive));
+	TestModel model(op.get());
+	model.Analyse(true);
+
+	// the lengths of the runs of Hx on a line at the wall, and on one inside: there the metal cell is in no run
+	const CellModel_Component& comp = model.BuildInParts(1, 0, 0, 1, 2);
+	std::string lengths;
+	for (size_t line : {(size_t)0, (size_t)t.num[2]+1})
+		for (uint64_t i=comp.first[line]; i<comp.first[line+1]; ++i)
+			lengths += std::to_string(comp.runs[i].stop - comp.runs[i].start) + " ";
+	const std::string expected = "2 6 16 4 2 1 6 2 6 16 4 2 6 ";
+	if (lengths==expected)
+		return;
+	std::cerr << "FAIL: merging: runs of " << lengths << "cells, expected " << expected << std::endl;
+	++g_failures;
+}
+
 int main()
 {
 	Check("edges", 200, {0, 63, 64, 127, 128, 199});
@@ -381,6 +435,7 @@ int main()
 			sparse.push_back(lin);
 	Check("sparse", 100000, sparse);
 	TestModel::TestKeys();
+	TestMerging();
 	for (int c : {NONE, M, VV, UVV, UFO, UFN, K_LOR, RELAX, LAST_DRIVE})
 		TestRuns(Case(c));
 	if (g_failures==0)

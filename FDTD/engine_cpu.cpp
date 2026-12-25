@@ -94,7 +94,7 @@ void Engine_CPU::Init()
 	m_Model.reset(new CellModel(Op));
 	m_Model->Analyse(!(inert && (std::string(inert)=="0")));
 	ChooseLayout();
-	m_Model->Build(m_FastAxis, m_SplitAxis, m_MidAxis);
+	m_Model->Build(m_FastAxis, m_SplitAxis, m_MidAxis, true);
 	if (Op->GetDebugFlags() & Operator::debugOperator)
 		m_Model->Dump("cellmodel_dump");
 	// the runs hold the coefficients now: the operator's go before the fields come

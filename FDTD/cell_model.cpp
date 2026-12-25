@@ -686,19 +686,31 @@ void CellModel::BuildLines(int f, int n, int A, int B, uint32_t chunk, unsigned 
 				runs.push_back(run);
 				open = true;
 			}
-			// neighbouring short UPML runs: one run with a profile (a PML normal to the fast axis). Their
-			// mean length is ~1 along a PML's normal and long along it, so the threshold barely matters:
-			// pml and inhomogeneous M give the same runs for 2, 4 and 8 and speeds within noise; no
-			// profiles is 15-20 % slower, profiles for all UPML runs up to 8 % slower (per-cell coefficients)
+			// neighboring UPML runs shorter than 4 cells on average: one run with a profile (a PML normal
+			// to the fast axis). In the side of another PML there is a long run among them, which stays
+			// one of its own; with m_MergeBesideLong the short ones on either side of it are merged. No
+			// profiles is 15-20 % slower, profiles for all UPML runs up to 8 % slower (per-cell
+			// coefficients)
 			std::vector<CellModel_Run> merged;
+			const unsigned int SHORT_RUN = 4;
+			auto isUPML = [&](size_t r) {return P.sets[runs[r].set].cls==CellModel_Set::UPML;};
+			auto isShort = [&](size_t r) {return runs[r].stop-runs[r].start < SHORT_RUN;};
+			size_t end = first;   // of the neighboring UPML runs with runs[i] among them
 			for (size_t i=first; i<runs.size(); )
 			{
 				size_t j = i+1;
-				if (P.sets[runs[i].set].cls==CellModel_Set::UPML)
-					while ((j<runs.size()) && (P.sets[runs[j].set].cls==CellModel_Set::UPML) && (runs[j].start==runs[j-1].stop))
-						++j;
+				if (i==end)
+				{
+					++end;
+					while ((end<runs.size()) && isUPML(i) && isUPML(end) && (runs[end].start==runs[end-1].stop))
+						++end;
+					if (runs[end-1].stop-runs[i].start < SHORT_RUN*(end-i))
+						j = end;
+				}
+				while ((j<end) && m_MergeBesideLong && isShort(i) && isShort(j))
+					++j;
 				const unsigned int len = runs[j-1].stop - runs[i].start;
-				if ((j-i<2) || (len >= 4*(j-i)))
+				if (j-i<2)
 				{
 					merged.insert(merged.end(), runs.begin()+i, runs.begin()+j);
 					i = j;
@@ -857,8 +869,9 @@ void CellModel::MergeParts(int f, int n, std::vector<BuildPart>& parts, const Li
 	r.state = state;
 }
 
-void CellModel::Build(int F, int S, int M)
+void CellModel::Build(int F, int S, int M, bool mergeBesideLong)
 {
+	m_MergeBesideLong = mergeBesideLong;
 	m_F = F;
 	m_S = S;
 	m_M = M;

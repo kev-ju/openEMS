@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
- CPU engine: the cell model (CellModel) of three structures with known numbers
+ CPU engine: the cell model (CellModel) of structures with known numbers
 
  The CPU engine (engine='cpu') turns the operator into runs of cell classes
  along its fast axis. A mistake there need not change any result (Engine_Compare.py
@@ -22,6 +22,9 @@
    vacuum with a PML on the two z faces only, z the fast axis: the UPML layers
      along a line merge into one profile run per side, about 3 runs per line;
      without the profiles a run per layer, a mean run length below 2
+   the same with a PML on an x face, too: 3 runs per line also in its side, a
+     profile, a long UPML run and a profile; the GPU engine's model keeps a run
+     per layer there
 
  Run with --engine=cpu -v; `--debug-operator` writes the whole model to
  cellmodel_dump.h5 (CellModel::Dump(): class, set and run per edge, the sets,
@@ -62,8 +65,8 @@ def model(lines, boundary, metal_block=None, layers=False):
     return FDTD
 
 
-def counts(FDTD, name, env=None):
-    """ the counts line of the CPU engine for a run of FDTD """
+def counts(FDTD, name, env=None, engine='cpu'):
+    """ the counts line of the engine for a run of FDTD """
     Sim_Path = os.path.join(tempfile.gettempdir(), 'CPU_CellModel_' + name)
     log_file = Sim_Path + '.log'
     for k, v in (env or {}).items():
@@ -74,7 +77,7 @@ def counts(FDTD, name, env=None):
         with open(log_file, 'w') as log:
             os.dup2(log.fileno(), 1)
             try:
-                FDTD.Run(Sim_Path, cleanup=True, engine='cpu', exact_endcriteria=True, verbose=1)
+                FDTD.Run(Sim_Path, cleanup=True, engine=engine, exact_endcriteria=True, verbose=1)
             finally:
                 try:   # flush the C stdio buffer of the openEMS library
                     ctypes.CDLL(ctypes.util.find_library('c')).fflush(None)
@@ -88,7 +91,8 @@ def counts(FDTD, name, env=None):
     with open(log_file) as log:
         text = log.read()
     m = re.search(r'^CellModel: counts: (.*)$', text, re.M)
-    assert m, 'FAIL [{}]: no counts line of the cell model in the output of the cpu engine'.format(name)
+    assert m, 'FAIL [{}]: no counts line of the cell model in the output of the {} engine'.format(
+        name, engine)
     c = {k: int(v) for k, v in re.findall(r'(\w+) (\d+)', m.group(1))}
     print('{}: {}'.format(name, m.group(1)))
     return c
@@ -122,5 +126,15 @@ mean = cells / c['runs']
 # about 3 runs per line of 31 cells (profile, vacuum, profile): ~10; without profiles a run
 # per UPML layer, below 2. 6 leaves room for the lines at the walls.
 assert mean > 6, 'FAIL [pml_profile]: mean run length {:.2f}, expected > 6 (the UPML layers merged into profiles)'.format(mean)
+
+# 4) a PML on one x face, too: 3 runs per line also in its side, but one on the voltage lines in the
+#    walls there, all zero: 4 of Ex, N+1 of Ey and N+2 of Ez
+walls = ['PML_2', 'PEC', 'PEC', 'PEC', 'PML_2', 'PML_2']
+c = counts(model(uniform, walls), 'pml_side', env={'OPENEMS_CPU_FAST_AXIS': 'z'})
+expected = 3*(3*N**2 + 3*(N-1)**2) - 2*(2*N+7)
+assert c['runs'] == expected, 'FAIL [pml_side]: {} runs, expected {}'.format(c['runs'], expected)
+# the gpu engine updates single cells: its model keeps a run per layer there
+c = counts(model(uniform, walls), 'pml_side_gpu', engine='gpu-reference')
+assert c['runs'] > expected, 'FAIL [pml_side_gpu]: {} runs, expected > {}'.format(c['runs'], expected)
 
 print('PASS')

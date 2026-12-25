@@ -98,7 +98,7 @@ void Engine_GPU::Init()
 	// is built, the model is expanded and uploaded (and freed) before the host mirror comes
 	CellModel model(Op);
 	model.Analyse(true);
-	model.Build(2, 0, 1);
+	model.Build(2, 0, 1, false);
 	if (Op->GetDebugFlags() & Operator::debugOperator)
 		model.Dump("cellmodel_dump");
 	if (m_ModelBuilt)

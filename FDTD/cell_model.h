@@ -97,7 +97,8 @@ struct CellModel_Component
   cell to cell along it: neighbouring UPML runs shorter than 4 cells on
   average are one run of the class UPML_PROFILE, with the coefficients per
   cell from a profile along the fast axis, which the lines through the same
-  layers share.
+  layers share. In the side of another UPML they have a long run between them:
+  Build() can merge the short ones on either side of it.
 
   The cells of a dispersive material, Drude/Lorentz (Operator_Ext_LorentzMaterial,
   also the conducting sheets) or Debye (Operator_Ext_DebyeMaterial), are the
@@ -154,7 +155,12 @@ public:
 	  */
 	int RecommendFastAxis() const;
 	//! The runs along \a fast, the lines ordered by \a split, then \a mid
-	void Build(int fast, int split, int mid);
+	/*!
+	  \a mergeBesideLong: also merge the short UPML runs beside a long one, for an
+	  engine whose kernels take time per run. One that works on single cells only
+	  has to read the profiles.
+	  */
+	void Build(int fast, int split, int mid, bool mergeBesideLong);
 	//! Free the operator data of the fused extensions and the analysis, after the engine took the runs
 	void FreeFused();
 
@@ -191,6 +197,7 @@ protected:
 	const Operator* Op;
 	unsigned int numLines[3];
 	int m_F = 2, m_S = 0, m_M = 1;   //!< the axes of the runs (Build())
+	bool m_MergeBesideLong;          //!< see Build()
 
 	//! the per-axis geometry factors g of field \a volt, component n
 	void CalcGeometry();
