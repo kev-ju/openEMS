@@ -18,6 +18,7 @@
 #ifndef CELL_MODEL_H
 #define CELL_MODEL_H
 
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -81,8 +82,8 @@ struct CellModel_Component
   over (UPML, UPML_PROFILE, DISP, below). The coefficients are factorised:
   vi = m * g, with g a product of per-axis mesh factors (edge length over
   area, G()) and m the material part, 1/eps up to constants. A run is a
-  maximal set of neighbours with the same class, vv and m (equal within a
-  relative 2^-20); so graded meshes do not break runs.
+  maximal set of neighbors with the same class, vv and m (as far as floats
+  can tell, CellKey::Joins()); so graded meshes do not break runs.
 
   The cells of a UPML (Operator_Ext_UPML) are the class UPML, runs with equal
   main and UPML coefficients and a flux per cell, which the kernel updates in
@@ -194,30 +195,38 @@ protected:
 	//! the per-axis geometry factors g of field \a volt, component n
 	void CalcGeometry();
 
-	//! The class and coefficients of a cell: neighbours with equal keys form a run
+	//! The class and coefficients of a cell: neighbors that agree in them form a run (Joins())
 	struct CellKey
 	{
 		CellModel_Set::Class cls;
 		float vv;
-		int64_t q;          //!< m quantised on a log scale, see GetCellKey(); its sign in sign
-		int sign;
+		double m;
 		float uvv, ufo, ufn;   //!< UPML only, else 0
 		uint8_t nl, nd;        //!< DISP: the Drude/Lorentz poles, then the Debye poles (CellModel_Set); the others 0
 		float share;           //!< DISP: CellModel_Set::share, 0 without Debye poles
-		CellModel_Pole poles[2*MAX_POLES];   //!< k_ext and k_lor rounded to 20 bits of mantissa
+		CellModel_Pole poles[2*MAX_POLES];
 		int NumPoles() const {return nl+nd;}
-		bool operator==(const CellKey& o) const
+		//! equal but for the rounding of the floats a and b come from
+		static bool Near(double a, double b) {return std::fabs(a-b) <= std::fabs(b)/(1<<21);}
+		//! Whether the cell belongs to the run that starts with the cell \a first
+		/*!
+		  m, k_ext and k_lor come from two or three rounded floats with the mesh in
+		  them: on a graded mesh they differ by up to 6*2^-24 between the cells of one
+		  material, a real change is far above the 2^-21 of Near(). The others have to
+		  be equal, vv as well: an error there would be one of the loss 1 - vv.
+		  Compared with the first cell of the run, not the last, it cannot drift.
+		  */
+		bool Joins(const CellKey& first) const
 		{
-			if (!(cls==o.cls && vv==o.vv && q==o.q && sign==o.sign && uvv==o.uvv && ufo==o.ufo && ufn==o.ufn
-			      && nl==o.nl && nd==o.nd && share==o.share))
+			if (!(cls==first.cls && vv==first.vv && Near(m, first.m) && uvv==first.uvv
+			      && ufo==first.ufo && ufn==first.ufn && nl==first.nl && nd==first.nd))
 				return false;
 			for (int p=0; p<NumPoles(); ++p)
-				if (!(poles[p].k_int==o.poles[p].k_int && poles[p].k_ext==o.poles[p].k_ext && poles[p].k_lor==o.poles[p].k_lor))
+				if (!(poles[p].k_int==first.poles[p].k_int && Near(poles[p].k_ext, first.poles[p].k_ext)
+				      && Near(poles[p].k_lor, first.poles[p].k_lor)))
 					return false;
 			return true;
 		}
-		double M() const;   //!< the m this key stands for
-		uint32_t Hash() const;   //!< for counting runs only (RecommendFastAxis())
 	};
 	CellKey GetCellKey(int f, int n, const unsigned int pos[3]) const;
 
@@ -254,8 +263,8 @@ protected:
 	//! a lossless current whose curl voltages are all IsZeroVolt()
 	bool IsInertCurr(int n, const unsigned int pos[3]) const;
 
-	//! Build(): what identifies a coefficient set (class, vv, q, sign, uvv, ufo, ufn, nl, share and the poles)
-	typedef std::tuple<int, float, int64_t, int, float, float, float, std::vector<float> > SetKey;
+	//! Build(): what identifies a coefficient set (class, vv, m, uvv, ufo, ufn, nl, share and the poles)
+	typedef std::tuple<int, float, double, float, float, float, std::vector<float> > SetKey;
 	//! Build(): what a chunk of the lines of a component found: its sets (the runs refer to them) and UPML profiles
 	struct BuildPart
 	{

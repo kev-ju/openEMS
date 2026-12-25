@@ -49,23 +49,14 @@
 using std::cout;
 using std::endl;
 
-// cells whose material part m agrees in the upper 20 bits of the mantissa (2^-20, about
-// 1e-6 relative) share a run: the double rounded to them, as an integer
-static const int M_DROP_BITS = 32;
-
-static inline int64_t QuantiseM(double m)
+// a double rounded to the upper 20 bits of its mantissa (2^-20, about 1e-6 relative)
+static inline double RoundMantissa(double x)
 {
 	uint64_t b;
-	std::memcpy(&b, &m, sizeof(b));
-	return (int64_t)((b + (1ull<<(M_DROP_BITS-1))) >> M_DROP_BITS);
-}
-
-static inline double DequantiseM(int64_t q)
-{
-	const uint64_t b = (uint64_t)q << M_DROP_BITS;
-	double m;
-	std::memcpy(&m, &b, sizeof(m));
-	return m;
+	std::memcpy(&b, &x, sizeof(b));
+	b = (b + (1ull<<31)) & ~0xffffffffull;
+	std::memcpy(&x, &b, sizeof(x));
+	return x;
 }
 
 // a float rounded to the upper 20 bits of its mantissa
@@ -396,8 +387,8 @@ void CellModel::GetCellPoles(int f, int n, const unsigned int pos[3], CellKey& k
 			const bool lorentz = (f==0) ? L->m_volt_Lor_ADE_On[o] : L->m_curr_Lor_ADE_On[o];
 			CellModel_Pole& p = key.poles[key.nl++];
 			p.k_int = (f==0) ? L->v_int_ADE[o][n][i] : L->i_int_ADE[o][n][i];
-			p.k_ext = RoundMantissa(ext);
-			p.k_lor = lorentz ? RoundMantissa((f==0) ? L->v_Lor_ADE[o][n][i] : L->i_Lor_ADE[o][n][i]) : 0;
+			p.k_ext = ext;
+			p.k_lor = lorentz ? ((f==0) ? L->v_Lor_ADE[o][n][i] : L->i_Lor_ADE[o][n][i]) : 0;
 		}
 	}
 	// then the Debye poles (voltages only), of at most one extension (FindDispersive())
@@ -417,9 +408,9 @@ void CellModel::GetCellPoles(int f, int n, const unsigned int pos[3], CellKey& k
 				continue;   // a component without the material: its W stays 0
 			CellModel_Pole& p = key.poles[key.nl + key.nd++];
 			p.k_int = D->v_relax_ADE[o][n][i];
-			p.k_ext = RoundMantissa(drive);
+			p.k_ext = drive;
 			p.k_lor = 0;
-			S += p.k_ext;
+			S += RoundMantissa(drive);
 		}
 		// v_share_ADE of the rounded drives: (1 + S)(1 - share) = 1 as far as a float holds it
 		if (key.nd>0)
@@ -493,43 +484,13 @@ void CellModel::CalcGeometry()
 	}
 }
 
-double CellModel::CellKey::M() const
-{
-	if (cls==CellModel_Set::ZERO || sign==0)
-		return 0;
-	return sign*DequantiseM(q);
-}
-
-uint32_t CellModel::CellKey::Hash() const
-{
-	// FNV-1a over the fields; a collision only merges two runs in the statistics
-	uint32_t h = 2166136261u;
-	auto mix = [&h](const void* p, size_t n) {
-		for (size_t i=0; i<n; ++i)
-			h = (h ^ ((const unsigned char*)p)[i]) * 16777619u;
-	};
-	mix(&cls, sizeof(cls));
-	mix(&vv, sizeof(vv));
-	mix(&q, sizeof(q));
-	mix(&sign, sizeof(sign));
-	mix(&uvv, sizeof(uvv));
-	mix(&ufo, sizeof(ufo));
-	mix(&ufn, sizeof(ufn));
-	mix(&nl, sizeof(nl));
-	mix(&nd, sizeof(nd));
-	mix(&share, sizeof(share));
-	mix(poles, NumPoles()*sizeof(CellModel_Pole));
-	return h;
-}
-
 CellModel::CellKey CellModel::GetCellKey(int f, int n, const unsigned int pos[3]) const
 {
 	CellKey key;
 	FDTD_FLOAT s, c;
 	Op->GetCoeffPair(f, n, pos, s, c);
 	key.vv = s;
-	key.q = 0;
-	key.sign = 0;
+	key.m = 0;
 	key.uvv = key.ufo = key.ufn = 0;
 	key.nl = key.nd = 0;
 	key.share = 0;
@@ -559,12 +520,7 @@ CellModel::CellKey CellModel::GetCellKey(int f, int n, const unsigned int pos[3]
 			key.cls = CellModel_Set::DISP;
 	}
 	const double g = m_G[f][n][0][pos[0]] * m_G[f][n][1][pos[1]] * m_G[f][n][2][pos[2]];
-	const double m = c/g;
-	if (m!=0)
-	{
-		key.sign = (m>0) ? 1 : -1;
-		key.q = QuantiseM(std::fabs(m));
-	}
+	key.m = c/g;
 	return key;
 }
 
@@ -593,23 +549,30 @@ int CellModel::RecommendFastAxis() const
 	}
 	const unsigned int numThreads = AvailableThreads();
 	std::vector<uint64_t> part(6*numThreads, 0);   // per thread runs and cells per axis
-	std::vector< std::vector<uint32_t> > last(numThreads, std::vector<uint32_t>(N[2]));
+	std::vector< std::vector<CellKey> > heads(numThreads, std::vector<CellKey>(N[2]));
 	ParallelForEach(6*planes.size(), numThreads, [&](unsigned int t, size_t i) {
 		const int f = (int)(i%6)/3, n = (int)(i%6)%3;
 		const int a = planes[i/6].first, b = 1-a;   // the lines across the plane: along b and z
-		uint32_t* prev = last[t].data();   // the keys of the previous line along b
+		CellKey* headB = heads[t].data();   // per line along b the first cell of its last run
 		uint64_t runsB = 0, runsZ = 0;
 		unsigned int pos[3];
 		pos[a] = planes[i/6].second;
 		for (pos[b]=0; pos[b]<N[b]; ++pos[b])
 		{
-			uint32_t before = 0;
+			CellKey headZ = CellKey();   // the same of the line along z
 			for (pos[2]=0; pos[2]<N[2]; ++pos[2])
 			{
-				const uint32_t k = GetCellKey(f, n, pos).Hash();
-				runsB += (pos[b]==0) || (k!=prev[pos[2]]);
-				runsZ += (pos[2]==0) || (k!=before);
-				prev[pos[2]] = before = k;
+				const CellKey key = GetCellKey(f, n, pos);
+				if ((pos[b]==0) || !key.Joins(headB[pos[2]]))
+				{
+					++runsB;
+					headB[pos[2]] = key;
+				}
+				if ((pos[2]==0) || !key.Joins(headZ))
+				{
+					++runsZ;
+					headZ = key;
+				}
 			}
 		}
 		uint64_t* p = &part[6*t];
@@ -661,7 +624,7 @@ void CellModel::BuildLines(int f, int n, int A, int B, uint32_t chunk, unsigned 
 			where.first[line] = first;
 			if ((pos[S]+last>=numLines[S]) || (pos[M]+last>=numLines[M]))
 				continue;
-			CellKey prev = CellKey();
+			CellKey head = CellKey();   // the first cell of the last run
 			bool open = false;   // the last run ends at pos[F]
 			for (pos[F]=0; pos[F]+last<numLines[F]; ++pos[F])
 			{
@@ -673,10 +636,18 @@ void CellModel::BuildLines(int f, int n, int A, int B, uint32_t chunk, unsigned 
 					continue;
 				}
 				++P.count[key.cls];
-				if (open && (key==prev))
+				if (open && key.Joins(head))
 				{
 					++runs.back().stop;
 					continue;
+				}
+				head = key;
+				// rounded, so that the runs of one material share a set
+				key.m = RoundMantissa(key.m);
+				for (int p=0; p<key.NumPoles(); ++p)
+				{
+					key.poles[p].k_ext = RoundMantissa(key.poles[p].k_ext);
+					key.poles[p].k_lor = RoundMantissa(key.poles[p].k_lor);
 				}
 				std::vector<float> pk;
 				pk.push_back(key.nl);
@@ -687,13 +658,13 @@ void CellModel::BuildLines(int f, int n, int A, int B, uint32_t chunk, unsigned 
 					pk.push_back(key.poles[p].k_ext);
 					pk.push_back(key.poles[p].k_lor);
 				}
-				const SetKey sk(key.cls, key.vv, key.q, key.sign, key.uvv, key.ufo, key.ufn, pk);
+				const SetKey sk(key.cls, key.vv, key.m, key.uvv, key.ufo, key.ufn, pk);
 				auto it = P.setIndex.find(sk);
 				if (it==P.setIndex.end())
 				{
 					CellModel_Set set;
 					set.cls = key.cls;
-					set.m = key.M();
+					set.m = key.m;
 					set.vv = (key.cls==CellModel_Set::LOSSLESS) ? 1.0f : key.vv;
 					set.uvv = key.uvv;
 					set.ufo = key.ufo;
@@ -713,7 +684,6 @@ void CellModel::BuildLines(int f, int n, int A, int B, uint32_t chunk, unsigned 
 				run.set = it->second;
 				run.u = 0;
 				runs.push_back(run);
-				prev = key;
 				open = true;
 			}
 			// neighbouring short UPML runs: one run with a profile (a PML normal to the fast axis). Their
@@ -757,7 +727,7 @@ void CellModel::BuildLines(int f, int n, int A, int B, uint32_t chunk, unsigned 
 					for (int q=0; q<5; ++q)
 						P.profile[q].insert(P.profile[q].end(), values.begin()+q*len, values.begin()+(q+1)*len);
 				}
-				const SetKey sk(CellModel_Set::UPML_PROFILE, 0, pit->second, 0, 0, 0, 0, std::vector<float>());
+				const SetKey sk(CellModel_Set::UPML_PROFILE, 0, pit->second, 0, 0, 0, std::vector<float>());
 				auto it = P.setIndex.find(sk);
 				if (it==P.setIndex.end())
 				{
