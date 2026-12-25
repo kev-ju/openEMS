@@ -138,6 +138,9 @@ to what a user notices, in a few lines; the details belong in the commit.
   curved sheets, instead of being modelled as a flat sheet. On a flat open
   polyhedron in a mesh plane, e.g. from an STL file, it gets the sheet model
   instead of PEC.
+- A local absorbing sheet (`AddAbsorbingBC`) in a dispersive material, e.g. at
+  the end of a microstrip on a Debye laminate, reflected too much, and the
+  fields could slowly grow without bound.
 
 ### Build
 

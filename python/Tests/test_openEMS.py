@@ -27,7 +27,10 @@ import h5py
 import numpy as np
 
 from CSXCAD import ContinuousStructure
+from CSXCAD.CSProperties import ABCtype, CSPropDebyeMaterial, CSPropLorentzMaterial
 from openEMS.openEMS import openEMS
+from openEMS.physical_constants import C0
+from openEMS.utilities import DFT_time2freq
 
 
 def _make_csx_with_grid():
@@ -234,6 +237,61 @@ class Test_SetCSX(unittest.TestCase):
     def test_nf2ff_without_csx_raises(self):
         with self.assertRaises(Exception):
             self.fdtd.CreateNF2FFBox()
+
+
+class Test_SheetInDispersiveMaterial(unittest.TestCase):
+    """A local absorbing sheet in a dispersive material: a small echo, and fields that decay."""
+
+    def _run(self, x, height, side_wall, nr_ts, material, poles, abc_type=None, velocity=0):
+        """ A pulse in a channel with these x lines (mm), the material in its lowest 2 mm up to 4 mm before
+            the end, and there a sheet if a type is given. Returns the time and E near the source. """
+        order = 5   # with more than 4 the cpu and gpu engines need the extension of the material, too
+        fdtd = openEMS(NrTS=nr_ts, EndCriteria=0)
+        fdtd.SetGaussExcite(5e9, 4e9)
+        fdtd.SetBoundaryCond(['PEC', 'PEC', side_wall, side_wall, 'PEC', 'PEC'])
+        csx = ContinuousStructure()
+        fdtd.SetCSX(csx)
+        csx.GetGrid().SetDeltaUnit(1e-3)
+        for n, lines in enumerate((x, np.arange(3), np.arange(height+1))):
+            csx.GetGrid().SetLines(n, lines)
+        dispersive = material(csx.GetParameterSet(), order=order, epsilon=4)
+        dispersive.SetDispersiveMaterialProperty(order-1, **poles)
+        csx.AddProperty(dispersive)
+        dispersive.AddBox([x[0], 0, 0], [x[-5], 2, 2])
+        csx.AddExcitation('src', exc_type=0, exc_val=[0, 0, 1]).AddBox([0, 0, 0], [0, 2, 2])
+        csx.AddProbe('et', p_type=2).AddPoint([2, 1, 1])
+        if abc_type is not None:
+            sheet = csx.AddAbsorbingBC('sheet', NormalSignPositive=False, AbsorbingBoundaryType=abc_type,
+                                       PhaseVelocity=velocity)
+            sheet.AddBox([x[-5], 0, 0], [x[-5], 2, height], priority=10)
+        cwd = os.getcwd()   # Run() changes into the simulation path
+        with tempfile.TemporaryDirectory() as path:
+            try:
+                fdtd.Run(path, verbose=0)
+                return np.loadtxt('et', comments='%', usecols=(0, 3), unpack=True)
+            finally:
+                os.chdir(cwd)
+
+    def test_echo(self):
+        # an electric and a magnetic pole, the sheets get the phase velocity of the wave at 5 GHz
+        poles = {'eps_plasma': 20e9, 'eps_pole_freq': 30e9, 'mue_plasma': 10e9, 'mue_pole_freq': 25e9}
+        velocity = C0/np.sqrt(4*(1 + 20**2/(30**2 - 5**2))*(1 + 10**2/(25**2 - 5**2)))
+
+        def field(length, *sheet):
+            t, e = self._run(np.arange(-400, length+1), 2, 'PMC', 1200, CSPropLorentzMaterial, poles, *sheet)
+            return DFT_time2freq(t, e, [5e9])[0]
+        without_echo = field(400)
+        for abc_type, limit in ((ABCtype.MUR_1ST, 0.008), (ABCtype.MUR_1ST_SA, 0.004)):
+            with self.subTest(type=abc_type):
+                self.assertLess(abs(field(50, abc_type, velocity)/without_echo - 1), limit)
+
+    def test_no_growth(self):
+        # air above the material
+        for abc_type in (ABCtype.MUR_1ST, ABCtype.MUR_1ST_SA):
+            e = self._run(np.arange(-3, 10), 4, 'PEC', 3000, CSPropDebyeMaterial,
+                          {'eps_delta': 5, 'eps_relax': 2e-11}, abc_type, C0/2)[1]
+            with self.subTest(type=abc_type):
+                self.assertLess(abs(e[len(e)//2:]).max(), abs(e).max()/2)
 
 
 class Test_CreateNF2FFBox(unittest.TestCase):

@@ -288,12 +288,24 @@ public:
 	}
 };
 
-class GPU_Ext_Absorbing_BC
+class GPU_Ext_Absorbing_BC : public GPU_Ext_Sheet
 {
 public:
+	using GPU_Ext_Sheet::GPU_Ext_Sheet;
+
+	//! As in the engine extension, the apply hook also does the work of the post hook
+	virtual void Hook(bool currents, GPU_Hook h, const Engine_Box& box, unsigned int ts)
+	{
+		if (h==GPU_POST)
+			return;
+		if (h==GPU_APPLY)
+			Run(currents, GPU_POST, box, ts);
+		Run(currents, h, box, ts);
+	}
+
 	static GPU_Extension* New(Operator_Ext_Absorbing_BC* op, GPU_Backend* b, const unsigned int numLines[3])
 	{
-		GPU_Ext_Sheet* s = new GPU_Ext_Sheet(b, numLines, op->m_ny, 0);
+		GPU_Ext_Sheet* s = new GPU_Ext_Absorbing_BC(b, numLines, op->m_ny, 0);
 		const unsigned int* p0 = op->m_sheetX0;
 		const bool pos = op->m_normalSignPositive;
 		auto K1 = [op](int c, unsigned int i, unsigned int j) {return (c==0) ? op->m_K1_nyP(i, j) : op->m_K1_nyPP(i, j);};
