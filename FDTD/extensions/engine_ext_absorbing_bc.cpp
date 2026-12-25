@@ -119,9 +119,11 @@ void Engine_Ext_Absorbing_BC::SetNumberOfThreads(int nrThread)
 // Hc(i,n + 1) is the field calculated by the FDTD step.
 // and K2 = vp*Dt/Dx
 //
-// The cells [i0, i1) x [j0, j1) of the sheet (its own indices): hook 0 pre, 1 post, 2 apply, of the
+// The cells [i0, i1) x [j0, j1) of the sheet (its own indices): hook 0 pre, 1 and 2 apply, of the
 // voltages or currents. The flat hooks run it on the lines of their thread, the box hooks on the part
 // in the box.
+// The new field next to the sheet is read in the apply hook (1), not in the post hook: before the apply
+// hooks of the dispersive materials, which run earlier, it lacks the currents of their poles.
 template <typename EngType>
 void Engine_Ext_Absorbing_BC::SheetImpl(EngType* eng, bool volt, int hook, unsigned int i0, unsigned int i1, unsigned int j0, unsigned int j1)
 {
@@ -203,13 +205,9 @@ void Engine_Ext_Absorbing_BC::DoPreVoltageUpdates(int threadID)
 	ENG_DISPATCH_ARGS(FlatImpl, true, 0, threadID);
 }
 
-void Engine_Ext_Absorbing_BC::DoPostVoltageUpdates(int threadID)
-{
-	ENG_DISPATCH_ARGS(FlatImpl, true, 1, threadID);
-}
-
 void Engine_Ext_Absorbing_BC::Apply2Voltages(int threadID)
 {
+	ENG_DISPATCH_ARGS(FlatImpl, true, 1, threadID);
 	ENG_DISPATCH_ARGS(FlatImpl, true, 2, threadID);
 }
 
@@ -218,17 +216,13 @@ void Engine_Ext_Absorbing_BC::DoPreCurrentUpdates(int threadID)
 	ENG_DISPATCH_ARGS(FlatImpl, false, 0, threadID);
 }
 
-void Engine_Ext_Absorbing_BC::DoPostCurrentUpdates(int threadID)
-{
-	ENG_DISPATCH_ARGS(FlatImpl, false, 1, threadID);
-}
-
 void Engine_Ext_Absorbing_BC::Apply2Current(int threadID)
 {
+	ENG_DISPATCH_ARGS(FlatImpl, false, 1, threadID);
 	ENG_DISPATCH_ARGS(FlatImpl, false, 2, threadID);
 }
 
-// The box hooks: the box must hold the line next to the sheet as well (the post hook
+// The box hooks: the box must hold the line next to the sheet as well (the apply hook
 // reads it after the update of the box).
 template <typename EngType>
 void Engine_Ext_Absorbing_BC::BoxImpl(EngType* eng, bool volt, int hook, const Engine_Box* box, unsigned int ts)
@@ -261,13 +255,9 @@ void Engine_Ext_Absorbing_BC::DoPreVoltageUpdatesBox(const Engine_Box& box, unsi
 	ENG_DISPATCH_ARGS(BoxImpl, true, 0, &box, ts);
 }
 
-void Engine_Ext_Absorbing_BC::DoPostVoltageUpdatesBox(const Engine_Box& box, unsigned int ts)
-{
-	ENG_DISPATCH_ARGS(BoxImpl, true, 1, &box, ts);
-}
-
 void Engine_Ext_Absorbing_BC::Apply2VoltagesBox(const Engine_Box& box, unsigned int ts)
 {
+	ENG_DISPATCH_ARGS(BoxImpl, true, 1, &box, ts);
 	ENG_DISPATCH_ARGS(BoxImpl, true, 2, &box, ts);
 }
 
@@ -276,12 +266,8 @@ void Engine_Ext_Absorbing_BC::DoPreCurrentUpdatesBox(const Engine_Box& box, unsi
 	ENG_DISPATCH_ARGS(BoxImpl, false, 0, &box, ts);
 }
 
-void Engine_Ext_Absorbing_BC::DoPostCurrentUpdatesBox(const Engine_Box& box, unsigned int ts)
-{
-	ENG_DISPATCH_ARGS(BoxImpl, false, 1, &box, ts);
-}
-
 void Engine_Ext_Absorbing_BC::Apply2CurrentBox(const Engine_Box& box, unsigned int ts)
 {
+	ENG_DISPATCH_ARGS(BoxImpl, false, 1, &box, ts);
 	ENG_DISPATCH_ARGS(BoxImpl, false, 2, &box, ts);
 }

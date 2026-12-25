@@ -403,6 +403,30 @@ def case_absorbers():
     return FDTD, CSX
 
 
+def case_dispersive_absorbers():
+    """ local absorbers in a material of five poles, more than the cell model takes: its extension
+        corrects the fields before the absorbers read them. They are close to the source, and its signal
+        starts at the peak: the blocked CPU run may switch to the flat sweep after a few timesteps """
+    FDTD = openEMS(NrTS=500, EndCriteria=0)
+    CSX = ContinuousStructure()
+    FDTD.SetCSX(CSX)
+    CSX.GetGrid().SetDeltaUnit(unit)
+    channel_1d(FDTD, CSX)
+    FDTD.SetCustomExcite('cos(2*pi*5e9*t)', 5e9, 10e9)
+    drude = CSPropLorentzMaterial(CSX.GetParameterSet(), order=5)
+    drude.SetName('drude')
+    for order in range(5):
+        drude.SetDispersiveMaterialProperty(order, eps_plasma=2e9, eps_relax=1e-9,
+                                            mue_plasma=1e9, mue_relax=1e-9)
+    CSX.AddProperty(drude)
+    drude.AddBox([0, 0, 19], [1, 1, 21])
+    CSX.AddAbsorbingBC('abs_low', NormalSignPositive=True, AbsorbingBoundaryType=ABCtype.MUR_1ST,
+                       PhaseVelocity=C0).AddBox([0, 0, 19], [1, 1, 19], priority=6)
+    CSX.AddAbsorbingBC('abs_high', NormalSignPositive=False, AbsorbingBoundaryType=ABCtype.MUR_1ST_SA,
+                       PhaseVelocity=C0).AddBox([0, 0, 21], [1, 1, 21], priority=6)
+    return FDTD, CSX
+
+
 def case_absorber_x():
     """ channel along x with a local absorber normal to x, its sheet (line 124) and the line next to it
         (125) on either side of a tile border of the blocked GPU runs: the GPU engine must not block """
@@ -687,6 +711,7 @@ cases = [('excitation',             case_excitation),
          ('lumped_pml',             case_lumped_pml),
          ('tfsf',                   case_tfsf),
          ('absorbers',              case_absorbers),
+         ('dispersive_absorbers',   case_dispersive_absorbers),
          ('absorber_x',             case_absorber_x),
          ('cylinder_closed',        case_cylinder_closed),
          ('cylinder_wedge',         case_cylinder_wedge),

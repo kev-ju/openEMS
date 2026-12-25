@@ -36,15 +36,11 @@ public:
 
 	virtual void DoPreVoltageUpdates() {Engine_Ext_Absorbing_BC::DoPreVoltageUpdates(0);}
 	virtual void DoPreVoltageUpdates(int threadID);
-	virtual void DoPostVoltageUpdates() {Engine_Ext_Absorbing_BC::DoPostVoltageUpdates(0);}
-	virtual void DoPostVoltageUpdates(int threadID);
 	virtual void Apply2Voltages() {Engine_Ext_Absorbing_BC::Apply2Voltages(0);}
 	virtual void Apply2Voltages(int threadID);
 
 	virtual void DoPreCurrentUpdates() {Engine_Ext_Absorbing_BC::DoPreCurrentUpdates(0);}
 	virtual void DoPreCurrentUpdates(int threadID);
-	virtual void DoPostCurrentUpdates() {Engine_Ext_Absorbing_BC::DoPostCurrentUpdates(0);}
-	virtual void DoPostCurrentUpdates(int threadID);
 	virtual void Apply2Current() {Engine_Ext_Absorbing_BC::Apply2Current(0);}
 	virtual void Apply2Current(int threadID);
 
@@ -52,10 +48,8 @@ public:
 	//! blocked plans guarantee that only along the fast axis of Engine_CPU (GetNormalAxis())
 	virtual bool SupportsBoxes() const {return true;}
 	virtual void DoPreVoltageUpdatesBox(const Engine_Box& box, unsigned int ts);
-	virtual void DoPostVoltageUpdatesBox(const Engine_Box& box, unsigned int ts);
 	virtual void Apply2VoltagesBox(const Engine_Box& box, unsigned int ts);
 	virtual void DoPreCurrentUpdatesBox(const Engine_Box& box, unsigned int ts);
-	virtual void DoPostCurrentUpdatesBox(const Engine_Box& box, unsigned int ts);
 	virtual void Apply2CurrentBox(const Engine_Box& box, unsigned int ts);
 
 	//! the axis normal to the sheet
@@ -64,7 +58,7 @@ public:
 protected:
 	Operator_Ext_Absorbing_BC* m_Op_ABC;
 
-	//! the cells [i0, i1) x [j0, j1) of the sheet: hook 0 pre, 1 post, 2 apply, of the voltages or currents
+	//! the cells [i0, i1) x [j0, j1) of the sheet: hook 0 pre, 1 and 2 apply, of the voltages or currents
 	template <typename EngType>
 	void SheetImpl(EngType* eng, bool volt, int hook, unsigned int i0, unsigned int i1, unsigned int j0, unsigned int j1);
 	//! the lines of thread \a threadID

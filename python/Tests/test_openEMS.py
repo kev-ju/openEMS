@@ -28,9 +28,10 @@ import h5py
 import numpy as np
 
 from CSXCAD import ContinuousStructure
-from CSXCAD.CSProperties import ABCtype
+from CSXCAD.CSProperties import ABCtype, CSPropLorentzMaterial
 from openEMS.openEMS import openEMS
 from openEMS.physical_constants import C0
+from openEMS.utilities import DFT_time2freq
 
 
 def _make_csx_with_grid():
@@ -283,6 +284,45 @@ class Test_AbsorbingSheet(unittest.TestCase):
                                           (True, mur, [0, 1, 2, 3, 4]), (True, super_abs, [0, 1, 2, 3, 4])):
             used = [line for line in range(6) if self._is_used(line, positive, abc_type)]
             self.assertEqual(used, lines, f'normal positive: {positive}, type: {abc_type}')
+
+
+class Test_SheetInDispersiveMaterial(unittest.TestCase):
+
+    def test_echo(self):
+        """ E at 5 GHz near a source in a channel full of a dispersive material: a long one without an
+            echo, and a short one with a local absorbing sheet before its end. The difference is the echo """
+        # an electric and a magnetic pole, the sheet gets the phase velocity of the wave at 5 GHz
+        poles = {'eps_plasma': 20e9, 'eps_pole_freq': 30e9, 'mue_plasma': 10e9, 'mue_pole_freq': 25e9}
+        velocity = C0/np.sqrt(4*(1 + 20**2/(30**2 - 5**2))*(1 + 10**2/(25**2 - 5**2)))
+        field = []
+        cwd = os.getcwd()   # Run() changes into the simulation path
+        for length, sheet in ((400, False), (54, True)):
+            fdtd = openEMS(NrTS=1200, EndCriteria=0)
+            fdtd.SetGaussExcite(5e9, 4e9)
+            fdtd.SetBoundaryCond(['PEC', 'PEC', 'PMC', 'PMC', 'PEC', 'PEC'])
+            csx = ContinuousStructure()
+            fdtd.SetCSX(csx)
+            csx.GetGrid().SetDeltaUnit(1e-3)
+            for n, lines in enumerate((np.arange(-400, length+1), np.arange(3), np.arange(3))):
+                csx.GetGrid().SetLines(n, lines)
+            lorentz = CSPropLorentzMaterial(csx.GetParameterSet(), order=1, epsilon=4)
+            lorentz.SetDispersiveMaterialProperty(0, **poles)
+            csx.AddProperty(lorentz)
+            lorentz.AddBox([-400, 0, 0], [length, 2, 2])
+            csx.AddExcitation('src', exc_type=0, exc_val=[0, 0, 1]).AddBox([0, 0, 0], [0, 2, 2])
+            csx.AddProbe('et', p_type=2).AddPoint([2, 1, 1])
+            if sheet:
+                abc = csx.AddAbsorbingBC('sheet', NormalSignPositive=False, PhaseVelocity=velocity,
+                                         AbsorbingBoundaryType=ABCtype.MUR_1ST_SA)
+                abc.AddBox([50, 0, 0], [50, 2, 2], priority=10)
+            with tempfile.TemporaryDirectory() as path:
+                try:
+                    fdtd.Run(path, verbose=0)
+                    t, e = np.loadtxt('et', comments='%', usecols=(0, 3), unpack=True)
+                finally:
+                    os.chdir(cwd)
+            field.append(DFT_time2freq(t, e, [5e9])[0])
+        self.assertLess(abs(field[1]/field[0] - 1), 0.004)
 
 
 class Test_CreateNF2FFBox(unittest.TestCase):

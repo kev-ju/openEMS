@@ -198,6 +198,9 @@ to what a user notices, in a few lines; the details belong in the commit.
   was 0. A recording box with a single face works.
 - Python: `CalcPort()` of a waveguide port takes a list of frequencies, like
   the other ports.
+- A local absorbing sheet (`AddAbsorbingBC`) in a dispersive material, e.g. at
+  the end of a microstrip on a Debye laminate, reflected too much, and the
+  fields could slowly grow without bound.
 
 ### Build
 
