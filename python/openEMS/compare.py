@@ -36,11 +36,17 @@ import numpy as np
 import h5py
 
 
+def _relative(dev, peak):
+    """`dev` relative to `peak`, ``inf`` for a NaN: that is above no limit and would pass every check"""
+    dev = dev / (peak if 0 < peak < np.inf else 1.0)
+    return np.inf if np.isnan(dev) else dev
+
+
 def deviation(a, b, peak=None):
     """Maximum deviation of `b` from `a`, relative to `peak`.
 
     `peak` defaults to the peak absolute value of `a`.  Returns 0 for identical
-    arrays and ``inf`` if the shapes differ.
+    arrays and ``inf`` if the shapes differ or a value is NaN.
     """
     a = np.asarray(a)
     b = np.asarray(b)
@@ -50,7 +56,7 @@ def deviation(a, b, peak=None):
         return 0.0
     if peak is None:
         peak = np.max(np.abs(a))
-    return np.max(np.abs(a - b)) / (peak if peak > 0 else 1.0)
+    return _relative(np.max(np.abs(a - b)), peak)
 
 
 def _peak(a):
@@ -75,7 +81,9 @@ def _peak_group(name):
 
 def _read_probe(fn):
     """The axis (time or frequency) and the value columns of a probe file."""
-    data = np.loadtxt(fn, comments='%', ndmin=2)
+    with open(fn) as f:
+        # Windows writes a NaN as -nan(ind)
+        data = np.loadtxt((line.replace('(ind)', '') for line in f), comments='%', ndmin=2)
     return data[:, 0], data[:, 1:]
 
 
@@ -119,7 +127,7 @@ def _compare(path_a, path_b):
             for n, arr in a.items():
                 peak = max(peak, _peak(arr))
                 diffs.append((f, deviation(arr, b[n], 1.0) if n in b else np.inf))
-        result += [(group + '_*.vtr', f, d / (peak if peak > 0 else 1.0)) for f, d in diffs]
+        result += [(group + '_*.vtr', f, _relative(d, peak)) for f, d in diffs]
 
     for f in files:
         fa, fb = os.path.join(path_a, f), os.path.join(path_b, f)

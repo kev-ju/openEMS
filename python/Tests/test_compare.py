@@ -20,12 +20,14 @@
 # a comparison that passes.
 
 import os
+import sys
 import tempfile
 import unittest
+from unittest import mock
 import numpy as np
 import h5py
 
-from openEMS.compare import compare_sim_results
+from openEMS.compare import compare_sim_results, deviation
 
 
 def write_run(path, probe, time, dump, e_phi=0.0):
@@ -90,6 +92,38 @@ class Test_Compare(unittest.TestCase):
         write_run(self.b, self.probe, self.time, self.dump, e_phi=1e-9)
         np.savetxt(os.path.join(self.b, 'it'), np.column_stack([self.time, self.probe]), comments='% ')
         self.assertEqual(self.worst()['it'], np.inf)
+
+    def test_what_is_not_finite_is_infinitely_off(self):
+        # a NaN is above no limit: as a deviation, it would pass every check
+        nan, inf = np.nan, np.inf
+        for a, b in (([1, 2], [1, nan]), ([1, nan], [1, 2]), ([1, nan], [1, nan]), ([1, inf], [1, 2])):
+            self.assertEqual(deviation(a, b), inf)
+        # a probe with a NaN as Windows writes it, and a dump in which both runs overflow alike
+        write_run(self.b, self.probe*[1, 1, nan, 1, 1], self.time, self.dump*1.5)
+        ut = os.path.join(self.b, 'ut')
+        with open(ut) as f:
+            text = f.read().replace('nan', '-nan(ind)')
+        with open(ut, 'w') as f:
+            f.write(text)
+        for path in (self.a, self.b):
+            with h5py.File(os.path.join(path, 'Et.h5'), 'a') as h:
+                h['FieldData/TD/00000010'][0, 0, 0, 0] = inf
+        res = self.worst()
+        self.assertEqual(res['ut'], inf)
+        self.assertGreater(res['Et.h5:FieldData/TD/00000000'], 0.1)
+
+    def test_overflow_in_a_vtk_dump(self):
+        # both runs overflow alike in timestep 10: timestep 0 must not be judged against that peak
+        def read(fn):   # in place of vtk, which is optional
+            return {'E-Field': np.array([1 if self.a in fn else 1.5, np.inf if '_10' in fn else 1])}
+        write_run(self.b, self.probe, self.time, self.dump)
+        for path in (self.a, self.b):
+            for step in (0, 10):
+                open(os.path.join(path, f'Et_{step}.vtr'), 'w').close()
+        with mock.patch.dict(sys.modules, vtk=mock.Mock()), mock.patch('openEMS.compare._read_vtr', read):
+            res = self.worst()
+        self.assertEqual(res['Et_10.vtr'], np.inf)
+        self.assertGreater(res['Et_0.vtr'], 0.1)
 
 
 if __name__ == '__main__':
