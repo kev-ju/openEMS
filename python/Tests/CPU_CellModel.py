@@ -14,6 +14,8 @@
      LOSSLESS per voltage component, LOSSLESS per current component (PEC
      zeroes the voltages only); m = vi/g does not depend on the geometry in a
      homogeneous material, so the grading must not split sets
+   layers of different materials on the same mesh, the fast axis x along them: the
+     runs of the vacuum, although the coefficients of a layer differ in the last bits
    a PEC block of L cells per side in vacuum: 3*(L+1)*L^2 inert currents; a
      current is inert where the four voltages of its curl lie in the metal,
      its surface edges included
@@ -41,7 +43,7 @@ from openEMS import openEMS
 N = 31   # mesh lines per axis
 
 
-def model(lines, boundary, metal_block=None):
+def model(lines, boundary, metal_block=None, layers=False):
     FDTD = openEMS(NrTS=10, EndCriteria=0)
     FDTD.SetGaussExcite(5e9, 4e9)
     FDTD.SetBoundaryCond(boundary)
@@ -53,6 +55,8 @@ def model(lines, boundary, metal_block=None):
         mesh.AddLine(d, lines)
     if metal_block is not None:
         CSX.AddMetal('block').AddBox(*metal_block)
+    for i in range(N-1 if layers else 0):   # one cell each across y
+        CSX.AddMaterial('layer{}'.format(i), epsilon=2+0.1*i).AddBox([lines[0], lines[i], lines[0]], [lines[-1], lines[i+1], lines[-1]])
     # a short source away from the block
     CSX.AddExcitation('e', exc_type=0, exc_val=[0, 0, 1]).AddBox([lines[3]]*2 + [lines[2]], [lines[3]]*2 + [lines[4]])
     return FDTD
@@ -95,9 +99,15 @@ uniform = np.arange(N, dtype=float)
 # 1) vacuum, PEC walls, graded mesh (cells from 0.25 to 4 mm): ZERO and LOSSLESS per voltage
 #    component, LOSSLESS per current component
 graded = np.cumsum(np.concatenate([[0], np.geomspace(0.25, 4, N-1)]))
-c = counts(model(graded, ['PEC']*6), 'graded')
+fast_x = {'OPENEMS_CPU_FAST_AXIS': 'x'}
+c = counts(model(graded, ['PEC']*6), 'graded', env=fast_x)
 assert c['sets'] == 9, 'FAIL [graded]: {} coefficient sets, expected 9 (voltages ZERO and LOSSLESS, currents LOSSLESS)'.format(c['sets'])
 assert c['lossy'] == 0 and c['upml'] == 0 and c['dispersive'] == 0, 'FAIL [graded]: classes other than ZERO and LOSSLESS: {}'.format(c)
+
+# the same mesh full of layers: the runs of the vacuum
+vacuum = c['runs']
+c = counts(model(graded, ['PEC']*6, layers=True), 'layers', env=fast_x)
+assert c['runs'] == vacuum, 'FAIL [layers]: {} runs, expected {}'.format(c['runs'], vacuum)
 
 # 2) a PEC block of L cells per side: 3*(L+1)*L^2 inert currents
 L = 10
