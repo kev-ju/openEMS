@@ -343,6 +343,11 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 									else
 										dC_cell = m_Op->SetLumpedEdge(dir, pos, 0, G);
 
+									// With this on top of the capacitance of the cell, the update
+									// of the inductor is the trapezoidal rule: stable for any L
+									if (dL > 0)
+										dC_cell = m_Op->SetLumpedEdge(dir, pos, dC_cell + dT*dT/(4.0*dL), G);
+
 									v_i2v.push_back((dT/dC_cell)/(1.0 + dT*dG/(2.0*dC_cell)));
 
 									// Update coefficients with respect to the parallel inductance

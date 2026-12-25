@@ -21,6 +21,7 @@ Test cases
 5. Parallel RC   (L = NaN)         — absent inductor, handled by base FDTD (not the extension)
 6. Series   RC   (L = NaN)         — absent inductor, RC series impedance via extension with dL=0
 7. Series   RL in a microstrip gap — the fields must not grow again long after the pulse (#241)
+8. Parallel L, only 0.1 nH         — too small to be stable with the capacitance of a mesh cell alone
 
 Pass criteria
 -------------
@@ -87,7 +88,7 @@ def z_ser(f, R=np.nan, L=np.nan, C=np.nan):
 # ---------------------------------------------------------------------------
 # Build + run one loop simulation
 # ---------------------------------------------------------------------------
-def run_loop(Sim_Path, element_fn):
+def run_loop(Sim_Path, element_fn, nrts=int(1e9)):
     """
     Build the rectangular loop, apply element_fn(CSX) at the element position,
     run FDTD and return Z_in(freq) as a complex numpy array.
@@ -95,7 +96,7 @@ def run_loop(Sim_Path, element_fn):
     element_fn must add its geometry inside the box
         [loop_w ± small, ± small, 0 .. loop_h]
     """
-    FDTD = openEMS(EndCriteria=1e-4)
+    FDTD = openEMS(NrTS=nrts, EndCriteria=1e-4)
     FDTD.SetGaussExcite(0.5*(f_start + f_stop), 0.5*(f_stop - f_start))
     FDTD.SetBoundaryCond(['MUR'] * 6)
 
@@ -301,6 +302,21 @@ u_msl = run_msl_rl(os.path.join(tempfile.gettempdir(), 'LRLC_msl_rl'))
 late = u_msl[3*len(u_msl)//4:].max() / u_msl.max()
 assert late < 1e-4, 'FAIL [Series RL long run]: the port voltage grows again, {:.1e} of its peak in the last quarter'.format(late)
 print('  PASS [Series RL long run]: last quarter {:.1e} of the peak'.format(late))
+
+# ---------------------------------------------------------------------------
+# Test 8: a parallel L much smaller than in the other tests
+#         The fields exploded within some hundred timesteps, never to meet the end criterion.
+# ---------------------------------------------------------------------------
+def add_small_l(CSX):
+    e = CSX.AddLumpedElement('small_l', ny='z', caps=False,
+                             L=0.1e-9, LEtype=0)             # R and C not set → NaN
+    e.AddBox(elem_start, elem_stop, priority=20)
+
+print('Test 8: Parallel L, 0.1 nH ...')
+Z_small_l = run_loop(os.path.join(tempfile.gettempdir(), 'LRLC_small_l'), add_small_l, nrts=50000)
+check_spot('Parallel L, 0.1 nH', Z_small_l,
+           lambda f: z_par(f, L=0.1e-9),
+           f_spot)
 
 print('\nAll lumped RLC tests PASSED')
 
