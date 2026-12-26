@@ -32,11 +32,6 @@
 using std::cerr;
 using std::endl;
 
-//! A Debye pole needs its relaxation time resolved by the timestep. The
-//! trapezoidal update stays stable up to dT/tau of about 0.35, independent of
-//! d_eps, so refuse a pole below three timesteps per relaxation time.
-#define DEBYE_MIN_TAU_PER_DT 3.0
-
 Operator_Ext_DebyeMaterial::Operator_Ext_DebyeMaterial(Operator* op) : Operator_Ext_Dispersive(op)
 {
 	m_PoleCount = 0;

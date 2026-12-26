@@ -19,11 +19,15 @@
 #include "FDTD/operator_cylindermultigrid.h"
 #include "engine_ext_upml.h"
 #include "fparser.hh"
+#include "operator_ext_debyematerial.h"
+#include "CSPropDebyeMaterial.h"
+#include <complex>
 
 using namespace std;
 
-Operator_Ext_UPML::Operator_Ext_UPML(Operator* op) : Operator_Extension(op)
+Operator_Ext_UPML::Operator_Ext_UPML(Operator* op, Operator_Ext_UPML* previous) : Operator_Extension(op)
 {
+	m_First = previous ? previous->m_First : this;
 	setlocale(LC_NUMERIC, "en_US.UTF-8");
 	//default grading function
 	SetGradingFunction(" -log(1e-6)*log(2.5)/(2*dl*Z*(pow(2.5,W/dl)-1)) * pow(2.5, D/dl) ");
@@ -137,7 +141,7 @@ bool Operator_Ext_UPML::Create_UPML(Operator* op, const int ui_BC[6], const unsi
 	//create a pml in x-direction over the full width of yz-space
 	if (BC[0]==3)
 	{
-		op_ext_upml = new Operator_Ext_UPML(op);
+		op_ext_upml = new Operator_Ext_UPML(op, op_ext_upml);
 		op_ext_upml->SetGradingFunction(gradFunc);
 		start[0]=0;
 		stop[0] =size[0];
@@ -147,7 +151,7 @@ bool Operator_Ext_UPML::Create_UPML(Operator* op, const int ui_BC[6], const unsi
 	}
 	if (BC[1]==3)
 	{
-		op_ext_upml = new Operator_Ext_UPML(op);
+		op_ext_upml = new Operator_Ext_UPML(op, op_ext_upml);
 		op_ext_upml->SetGradingFunction(gradFunc);
 		start[0]=op->GetNumberOfLines(0,true)-1-size[1];
 		stop[0] =op->GetNumberOfLines(0,true)-1;
@@ -162,7 +166,7 @@ bool Operator_Ext_UPML::Create_UPML(Operator* op, const int ui_BC[6], const unsi
 
 	if (BC[2]==3)
 	{
-		op_ext_upml = new Operator_Ext_UPML(op);
+		op_ext_upml = new Operator_Ext_UPML(op, op_ext_upml);
 		op_ext_upml->SetGradingFunction(gradFunc);
 		start[1]=0;
 		stop[1] =size[2];
@@ -172,7 +176,7 @@ bool Operator_Ext_UPML::Create_UPML(Operator* op, const int ui_BC[6], const unsi
 	}
 	if (BC[3]==3)
 	{
-		op_ext_upml = new Operator_Ext_UPML(op);
+		op_ext_upml = new Operator_Ext_UPML(op, op_ext_upml);
 		op_ext_upml->SetGradingFunction(gradFunc);
 		start[1]=op->GetNumberOfLines(1,true)-1-size[3];
 		stop[1] =op->GetNumberOfLines(1,true)-1;
@@ -192,7 +196,7 @@ bool Operator_Ext_UPML::Create_UPML(Operator* op, const int ui_BC[6], const unsi
 
 	if (BC[4]==3)
 	{
-		op_ext_upml = new Operator_Ext_UPML(op);
+		op_ext_upml = new Operator_Ext_UPML(op, op_ext_upml);
 		op_ext_upml->SetGradingFunction(gradFunc);
 		start[2]=0;
 		stop[2] =size[4];
@@ -202,7 +206,7 @@ bool Operator_Ext_UPML::Create_UPML(Operator* op, const int ui_BC[6], const unsi
 	}
 	if (BC[5]==3)
 	{
-		op_ext_upml = new Operator_Ext_UPML(op);
+		op_ext_upml = new Operator_Ext_UPML(op, op_ext_upml);
 		op_ext_upml->SetGradingFunction(gradFunc);
 		start[2]=op->GetNumberOfLines(2,true)-1-size[5];
 		stop[2] =op->GetNumberOfLines(2,true)-1;
@@ -229,7 +233,7 @@ bool Operator_Ext_UPML::Create_UPML(Operator* op, const int ui_BC[6], const unsi
 
 		if (BC[4]==3)
 		{
-			op_ext_upml = new Operator_Ext_UPML(op_child);
+			op_ext_upml = new Operator_Ext_UPML(op_child, op_ext_upml);
 			op_ext_upml->SetGradingFunction(gradFunc);
 			start[2]=0;
 			stop[2] =size[4];
@@ -239,7 +243,7 @@ bool Operator_Ext_UPML::Create_UPML(Operator* op, const int ui_BC[6], const unsi
 		}
 		if (BC[5]==3)
 		{
-			op_ext_upml = new Operator_Ext_UPML(op_child);
+			op_ext_upml = new Operator_Ext_UPML(op_child, op_ext_upml);
 			op_ext_upml->SetGradingFunction(gradFunc);
 			start[2]=op->GetNumberOfLines(2,true)-1-size[5];
 			stop[2] =op->GetNumberOfLines(2,true)-1;
@@ -350,6 +354,153 @@ void Operator_Ext_UPML::CalcGradingKappa(FunctionParser& grading, int ny, unsign
 	}
 }
 
+// The conductivities for s = 1 + kappa/(eps0*(jw+alpha)) instead of s = 1 + kappa/(eps0*jw), with
+// alphaKappa = alpha*eps0. Exact for one PML. Where they overlap, the update has jw*(jw+2*alpha) in
+// place of (jw+alpha)^2 in the component along the third axis: the same phase to the order alpha/w.
+static void ShiftKappa(int n, double alphaKappa, double kappa[3])
+{
+	const int nP = (n+1)%3, nPP = (n+2)%3;
+	const int others = (kappa[nP]!=0) + (kappa[nPP]!=0);
+	if ((kappa[nP]!=0) || (others==0))
+		kappa[nP] += alphaKappa;
+	if (kappa[nPP]!=0)
+		kappa[nPP] += alphaKappa;
+	kappa[n] += std::max(others,1)*alphaKappa;
+}
+
+// The Debye material at an edge: eps_inf, then strength and relaxation time of each pole
+static void GetDebyePoles(Operator* op, int n, unsigned int pos[3], double dT,
+	const std::vector<CSPrimitives*>& prims, std::vector<double>& poles)
+{
+	poles.clear();
+	double coord[3];
+	op->GetYeeCoords(n, pos, coord, false);
+	CSPropDebyeMaterial* mat = dynamic_cast<CSPropDebyeMaterial*>(
+		op->GetGeometryCSX()->GetPropertyByCoordPriority(coord, prims));
+	if (mat==NULL)
+		return;
+	poles.push_back(mat->GetEpsilonWeighted(n,coord));
+	for (int o=0; o<mat->GetDispersionOrder(); ++o)
+	{
+		const double strength = mat->GetEpsDeltaWeighted(o,n,coord);
+		const double relaxTime = mat->GetEpsRelaxTimeWeighted(o,n,coord);
+		if ((strength>0) && (relaxTime>=DEBYE_MIN_TAU_PER_DT*dT))
+			poles.insert(poles.end(), {strength, relaxTime});
+	}
+}
+
+// The frequency shift alpha (1/s) of all PMLs. At low frequency a PML only turns the phase of an
+// evanescent wave exp(-g*x). The wave can then grow in a stack of layers with losses, where the
+// angle of g is up to half the loss angle d of the lossiest layer. It cannot if
+//   Q*w*tan(d/2) <= w^2 + alpha^2 + Q*alpha
+// at every w, with Q the mean of kappa/eps0 over the length in which the wave is caught.
+double Operator_Ext_UPML::CalcFrequencyShift(double dT)
+{
+	ContinuousStructure* csx = m_Op->GetGeometryCSX();
+	if (m_Shift.count(dT) || csx->GetPropertyByType(CSProperties::DEBYEMATERIAL).empty())
+		return m_Shift[dT];
+	double& shift = m_Shift[dT];   // 0
+
+	int numLines[3], lower[3], upper[3];   // the PMLs end at lines lower and upper
+	for (int a=0; a<3; ++a)
+	{
+		numLines[a] = m_Op->GetNumberOfLines(a,true);
+		lower[a] = (m_BC[2*a]==3) ? m_Size[2*a] : 0;
+		upper[a] = numLines[a]-1 - ((m_BC[2*a+1]==3) ? m_Size[2*a+1] : 0);
+	}
+	// an edge inside a PML of axis a; not on its first line or the outer wall, where a body may end
+	auto insidePML = [&](int a, int n, int line) {
+		const int middle = 2*line + (n==a);   // in half cells
+		return ((middle>0) && (middle<2*lower[a])) || ((middle>2*upper[a]) && (middle<2*(numLines[a]-1)));
+	};
+
+	// Q per axis; in cylindrical coordinates the one along alpha is that at the second line in r
+	double meanQ[3], largestQ[3] = {};
+	FunctionParser grading;
+	grading.Parse(m_GradFunc.c_str(), "D,dl,W,Z,N");
+	for (int a=0; a<3; ++a)
+	{
+		double integral=0, thickness=0, width=0;
+		unsigned int pos[3] = {1};
+		for (pos[a]=0; (int)pos[a]<numLines[a]-1; ++pos[a])
+		{
+			const double edge = m_Op->GetEdgeLength(a,pos);
+			width += edge;
+			if (!insidePML(a, a, pos[a]))
+				continue;
+			double kappa_v[3], kappa_i[3];
+			CalcGradingKappa(grading, a, pos, Z0, kappa_v, kappa_i);
+			integral += kappa_v[a]/EPS0*edge;
+			thickness += edge;
+			largestQ[a] = std::max(largestQ[a], kappa_v[a]/EPS0);
+		}
+		// the mean over the whole line, at most 7/2 of the PMLs: metal may be nearer (unused without a PML)
+		meanQ[a] = integral/std::min(width, 3.5*thickness);
+	}
+
+	// the Debye materials in the PMLs, each with the largest Q it needs
+	typedef std::map<std::vector<double>, double> Materials;
+	std::vector<Materials> found(m_Op->GetBuildThreads());
+	auto add = [](Materials& materials, std::vector<double> poles, double Q) {
+		// rounded: with a weight function every edge may have a material of its own
+		for (double& value : poles)
+			value = exp(round(1e4*log(value))/1e4);
+		double& largest = materials[poles];
+		largest = std::max(largest, Q);
+	};
+	m_Op->ParallelFor((size_t)numLines[0]*numLines[1], [&](unsigned int thread, size_t begin, size_t end) {
+		std::vector<double> poles, polesBefore;
+		for (size_t col=begin; col<end; ++col)
+		{
+			unsigned int pos[3] = {(unsigned int)(col/numLines[1]), (unsigned int)(col%numLines[1])};
+			std::vector<CSPrimitives*> prims =
+				m_Op->GetPrimitivesBoundBox(pos[0], pos[1], -1, CSProperties::MATERIAL);
+			for (pos[2]=0; (int)pos[2]<numLines[2]; ++pos[2])
+				for (int n=0; n<3; ++n)
+					for (int a=0; a<3; ++a)
+					{
+						if (((int)pos[n]==numLines[n]-1) || !insidePML(a, n, pos[a]))
+							continue;
+						GetDebyePoles(m_Op, n, pos, dT, prims, poles);
+						double Q = meanQ[a];
+						if (insidePML(a, n, (int)pos[a]-1))
+						{
+							unsigned int before[3] = {pos[0], pos[1], pos[2]};
+							--before[a];
+							GetDebyePoles(m_Op, n, before, dT, prims, polesBefore);
+							if (polesBefore!=poles)
+							{
+								// a body that ends inside the PML can hold waves that never leave it
+								Q = largestQ[a];
+								add(found[thread], polesBefore, Q);
+							}
+						}
+						add(found[thread], poles, Q);
+					}
+		}
+	});
+
+	for (size_t t=0; t<found.size(); ++t)
+		for (const Materials::value_type& material : found[t])
+		{
+			const std::vector<double>& poles = material.first;
+			const double Q = material.second;
+			for (double w=1e4; (w<1e14) && !poles.empty(); w*=1.05)
+			{
+				// an edge on the surface of a layer has the mean of two eps_inf, but the poles of the layer
+				std::complex<double> eps = (poles[0] + 1)/2;
+				for (size_t k=1; k<poles.size(); k+=2)
+					eps += poles[k]/std::complex<double>(1, w*poles[k+1]);
+				const double needed = (sqrt(std::max(0.0, Q*Q + 4*w*(Q*tan(-arg(eps)/2) - w))) - Q)/2;
+				// half as much again: Q is a mean, and an overlap needs up to a fifth more
+				shift = std::max(shift, 1.5*needed);
+			}
+		}
+	if (g_settings.GetVerboseLevel()>0)
+		cout << "Operator_Ext_UPML: Frequency shift: " << shift/(2*PI) << " Hz" << endl;
+	return shift;
+}
+
 bool Operator_Ext_UPML::BuildExtension()
 {
 	/*Calculate the upml coefficients as defined in:
@@ -368,6 +519,7 @@ bool Operator_Ext_UPML::BuildExtension()
 	iifn.Init("iifn", m_numLines);
 
 	const double dT = m_Op->GetTimestep();
+	const double alphaKappa = m_First->CalcFrequencyShift(dT)*EPS0;
 	// the main coefficients of the box are rewritten below
 	m_Op->m_Coeffs->ReserveBox(m_StartPos, m_numLines);
 
@@ -433,6 +585,7 @@ bool Operator_Ext_UPML::BuildExtension()
 					// sigma > 1000 S/m is "very lossy" already...
 					if (((kappa_v[0]+kappa_v[1]+kappa_v[2])!=0) && (eff_Mat[1]<1e3))
 					{
+						ShiftKappa(n, alphaKappa, kappa_v);
 						//check if pos is on PEC
 						if ( (m_Op->GetVV(n,pos[0],pos[1],pos[2]) + m_Op->GetVI(n,pos[0],pos[1],pos[2])) != 0 )
 						{
@@ -460,6 +613,7 @@ bool Operator_Ext_UPML::BuildExtension()
 
 					if ((kappa_i[0]+kappa_i[1]+kappa_i[2])!=0)
 					{
+						ShiftKappa(n, alphaKappa, kappa_i);
 						//check if pos is on PMC
 						if ( (m_Op->GetII(n,pos[0],pos[1],pos[2]) + m_Op->GetIV(n,pos[0],pos[1],pos[2])) != 0 )
 						{

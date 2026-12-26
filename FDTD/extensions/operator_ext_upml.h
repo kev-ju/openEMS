@@ -23,6 +23,8 @@
 
 #include "tools/arraylib/array_nijk.h"
 
+#include <map>
+
 class FunctionParser;
 
 //! Operator extension implementation an uniaxial perfectly matched layer (upml)
@@ -93,7 +95,8 @@ public:
 	);
 
 protected:
-	Operator_Ext_UPML(Operator* op);
+	//! \a previous: another PML of the model, they share one frequency shift; NULL for the first
+	Operator_Ext_UPML(Operator* op, Operator_Ext_UPML* previous);
 	int m_BC[6];
 	unsigned int m_Size[6];
 
@@ -104,6 +107,15 @@ protected:
 
 	//! the grading of the cell at \a pos, with \a grading parsed from m_GradFunc (fparser evaluates on one thread at a time per parser)
 	void CalcGradingKappa(FunctionParser& grading, int ny, unsigned int pos[3], double Zm, double kappa_v[3], double kappa_i[3]);
+
+	//! the frequency shift alpha (1/s) of all PMLs, 0 without a Debye material in one of them
+	/*!
+	  s = 1 + kappa/(eps0*(jw+alpha)) keeps evanescent waves in layers with Debye poles from growing.
+	  Worked out once for each timestep, by the first PML of the model.
+	  */
+	double CalcFrequencyShift(double dT);
+	Operator_Ext_UPML* m_First;
+	std::map<double, double> m_Shift;   //!< CalcFrequencyShift()'s result for each timestep
 
 	void DeleteOp();
 

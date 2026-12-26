@@ -776,5 +776,223 @@ class Test_GPUPlugins(unittest.TestCase):
         self.assertIn('--gpu-device=99, but there', out.stderr)
 
 
+_DEBYE_PML_SCRIPT = """
+import sys
+import numpy as np
+from CSXCAD import ContinuousStructure
+from CSXCAD.CSProperties import CSPropDebyeMaterial
+from openEMS.openEMS import openEMS
+for i, (options, steps, bc, lines, bodies, exc) in enumerate(eval(sys.argv[2])):
+    verbose = options.pop('verbose', 1)
+    fdtd = openEMS(NrTS=steps, EndCriteria=0, **options)
+    fdtd.SetGaussExcite(5e9, 5e9)
+    fdtd.SetBoundaryCond(bc)
+    csx = ContinuousStructure(CoordSystem=options.get('CoordSystem', 0))
+    fdtd.SetCSX(csx)
+    grid = csx.GetGrid()
+    grid.SetDeltaUnit(1e-3)
+    for d, l in zip('xyz', lines):
+        grid.SetLines(d, l)
+    # along the edges of a line, a face or a box; the probe is at the last point given
+    csx.AddExcitation('ex', 0, [float(a!=b) for a, b in zip(*exc[:2])]).AddBox(*exc[:2], priority=9)
+    csx.AddProbe('et', p_type=2).AddPoint(exc[-1])
+    for k, (eps, poles, kappa, start, stop) in enumerate(bodies):
+        if poles:
+            mat = CSPropDebyeMaterial(csx.GetParameterSet(), order=len(poles))
+            csx.AddProperty(mat)
+        else:
+            mat = csx.AddMaterial('plain')
+        # half of each value, with a weight function of 2
+        mat.SetMaterialProperty(epsilon=np.divide(eps, 2), kappa=kappa)
+        mat.SetMaterialWeight(epsilon='2')
+        for o, (delta, tau) in enumerate(poles):
+            mat.SetDispersiveMaterialProperty(o, eps_delta=np.divide(delta, 2),
+                                              eps_relax=np.divide(tau, 2))
+            mat.SetDispersiveMaterialWeight(o, eps_delta='2', eps_relax='2')
+        mat.AddBox(start, stop, priority=k)
+    print('case', flush=True)
+    # two threads for the setup alone
+    fdtd.Run('%s_%d' % (sys.argv[1], i), verbose=verbose, numThreads=2 if steps==1 else 1)
+"""
+
+
+def _run_debye_pml(cases):
+    """ for each case the frequency shift (Hz), once for each time it is worked out, and time and
+    field of its probe """
+    with tempfile.TemporaryDirectory() as tmp:
+        sim = os.path.join(tmp, 'sim')
+        out = subprocess.run([sys.executable, '-c', _DEBYE_PML_SCRIPT, sim, repr(cases)],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             universal_newlines=True, check=True, cwd=tmp)
+        shifts = [[float(v) for v in re.findall(r'Frequency shift: (\S+)', text)]
+                  for text in out.stdout.split('case')[1:]]
+        fields = [np.loadtxt('%s_%d/et' % (sim, i), comments='%', ndmin=2)
+                  for i in range(len(cases))]
+    return shifts, fields
+
+
+class Test_DebyePML(unittest.TestCase):
+    foam = (1.2, [(15, 50e-12)], 0)
+    P8 = ['PML_8']*2
+
+    @staticmethod
+    def Q(lines, cells):
+        # the default grading: kappa/eps0 in the middle of each cell of a PML that begins at the first
+        # of the lines (mm), and the widths of the cells
+        depth = np.abs(np.subtract(lines[:cells + 1], lines[cells]))
+        middle, cell = (depth[1:] + depth[:-1])/2, depth[0]/cells
+        return (C0*np.log(1e6)*np.log(2.5)/(2e-3*cell*(2.5**cells - 1))*2.5**(middle/cell),
+                -np.diff(depth))
+
+    def shift(self, material, bc, lines, ends=False):
+        # the rule of Operator_Ext_UPML::CalcFrequencyShift(), its rounding of the material, too. Q is
+        # the mean over the lines or 3.5 times the PMLs; for a body that ends in a PML the largest one
+        Q, widths = np.concatenate([self.Q(l, int(b[4:])) for b, l in zip(bc, (lines, lines[::-1]))
+                                    if b != 'PEC'], axis=1)
+        Q = Q.max() if ends else (Q*widths).sum()/min(lines[-1] - lines[0], 3.5*widths.sum())
+        w = 1e4*1.05**np.arange(472)
+        eps_inf, *poles = np.exp(np.round(1e4*np.log(np.hstack([material[0], *material[1]])))/1e4)
+        eps = (eps_inf + 1)/2 + sum(d/(1 + 1j*w*tau) for d, tau in zip(poles[::2], poles[1::2]))
+        root = np.sqrt(np.maximum(Q*Q + 4*w*(Q*np.tan(-np.angle(eps)/2) - w), Q*Q))
+        return 1.5*(root.max() - Q)/2/(2*np.pi)
+
+    def test_frequency_shift(self):
+        foam, plain, P8, P0 = self.foam, (3, [], 0), self.P8, ['PML_8', 'PEC']
+        cases, expected = [], []
+
+        def add(shifts, axis, bc, lines, *bodies, **options):
+            # bodies: material, from and to along the axis of the PML, along the next two axes
+            turn = lambda v: [v[(a - axis) % 3] for a in range(3)]
+            grid = [lines, list(range(4)), list(range(5))]
+            cases.append((options, 1, sum(turn([bc, ['PEC']*2, ['PEC']*2]), []), turn(grid),
+                          [mat + (turn([p, q, r]), turn([P, Q, R]))
+                           for mat, (p, P), (q, Q), (r, R) in bodies],
+                          [turn([l[0] for l in grid]), turn([l[-1] for l in grid])]))
+            expected.append(shifts)
+
+        def through(mat, axis, bc, lines, *box):
+            add([self.shift(mat, bc, lines)], axis, bc, lines, (mat,) + box)
+
+        def ends(mat, axis, bc, lines, *box, **options):
+            add([self.shift(mat, bc, lines, ends=True)], axis, bc, lines, (mat,) + box, **options)
+
+        even, slab = list(range(41)), ((0, 3), (0, 1))
+        uneven = (np.arange(81) + 0.3*np.sin(np.arange(81))).round(6).tolist()
+        # through PMLs of different thickness
+        through(foam, 2, ['PML_4', 'PML_10'], uneven, (0, 80), *slab)
+        # only the last edge of the lower PML, only the first one of the upper PML
+        ends(foam, 0, P8, even, (7.4, 32), *slab)
+        ends(foam, 0, P8, even, (8, 32.6), *slab)
+        # nothing to print; a Debye material that only touches the PMLs from inside or outside, or is
+        # beside the mesh
+        add([], 0, P8, even, (plain, (0, 40), *slab))
+        add([], 0, P8, even, (foam, (0, 40), *slab), verbose=0)
+        add([0], 1, P8, even, (foam, (8, 32), *slab))
+        add([0], 2, P8, even, (foam, (-2, 0), *slab), (foam, (40, 42), *slab))
+        add([0], 0, P8, even, (foam, (0, 40), (3.2, 5), (0, 3)))
+        # below another material; worked out once for six PMLs, from no line beyond the mesh (these have
+        # the coordinate 0)
+        cases.append(({}, 1, ['PML_4']*6, [list(range(1, 15))]*3,
+                      [foam + ([0]*3, [14]*3), plain + ([0.5]*3, [14]*3)], [[6]*3, [7]*3]))
+        expected.append([0])
+        # the first and the last line of the mesh along z; some columns
+        for k in (0, 4):
+            through(foam, 0, P8, even, (0, 40), (0, 3), (k - 0.2, k + 0.2))
+        for i, k in ((2, 0), (3, 1), (0, 4), (1, 4)):
+            through(foam, 2, P8, even, (0, 40), (i - 0.2, i + 0.2), (k - 0.2, k + 0.2))
+        # only edges across the axis of the PML, with other values along the other directions
+        mat = ([9, 1.2, 9], [([1, 15, 1], [9e-12, 50e-12, 9e-12])], 0)
+        add([self.shift(foam, P0, even)], 0, P0[::-1], even, (mat, (0, 40), (1.4, 1.6), (0.8, 1.2)))
+        add([self.shift(foam, P0, even, ends=True)], 0, P0, even, (mat, (0, 5), (1.4, 1.6), (0.8, 1.2)))
+        # three timesteps are 5.78 ps: a pole just above; a pole of exactly three timesteps
+        through((1.2, [(15, 50e-12), (0.9, 5.9e-12)], 0), 0, P8, even, (0, 40), *slab)
+        ends((1.2, [(15, 3*2**-40)], 0), 0, P8, even, (0, 5), *slab, TimeStep=2**-40)
+        # a pole without strength makes no other material, which would end in the PML
+        add([self.shift(foam, P0, even)], 0, P0, even, (foam, (0, 40), *slab),
+            ((1.2, foam[1] + [(0, 50e-12)], 0), (0, 4), *slab))
+        # materials that need the first and the last frequency that is looked at
+        through((1.2, [(10, 100)], 0), 0, P8, even, (0, 40), *slab)
+        ends((1.2, [(15, 3.4e-14)], 0), 0, P8, [k/1000 for k in even], (0, 0.005), *slab)
+        # a wedge with PMLs along alpha, whose cells are 1 mm wide at the second line in r; only the
+        # last cell of a closed circle
+        cases.append(({'CoordSystem': 1}, 1, ['PEC']*2 + P8 + ['PEC']*2,
+                      [[0, 10, 20], [0.1*k for k in range(41)], list(range(4))],
+                      [foam + ([0, 0, 0], [20, 4, 3])], [[10, 2, 1], [10, 2, 2]]))
+        cases.append(({'CoordSystem': 1}, 1, ['PEC']*4 + P8,
+                      [[5, 6, 7], np.linspace(0, 2*np.pi, 17).tolist(), even],
+                      [foam + ([5, 6, 0], [7, 6.2, 40])], [[6, 1, 1], [6, 1, 2]]))
+        expected += [[self.shift(foam, P8, even)]]*2
+
+        shifts, _ = _run_debye_pml(cases)
+        for i, (found, shift) in enumerate(zip(shifts, expected)):
+            np.testing.assert_allclose(found, shift, rtol=1e-5, err_msg='case %d' % i)
+
+    def test_field_in_a_pml(self):
+        # from the first to the 5th line of a PML a wave in a material that fills everything has to
+        # follow s = 1 + Q/(jw + alpha)
+        z, two = list(range(-8, 41)), (1.2, [(4, 50e-12), (4, 200e-12)], 0)
+        _, fields = _run_debye_pml(
+            [({}, 2000, ['PEC']*2 + ['PMC']*2 + self.P8, [list(range(3))]*2 + [z],
+              [two + ([0, 0, -8], [2, 2, 40])], [[0, 1, 10], [2, 1, 10], [0.5, 1, line]])
+             for line in (32, 36)])
+        w = 2*np.pi*np.arange(5e8, 8.1e9, 5e8)
+        first, fifth = [np.exp(-1j*np.outer(w, field[:, 0])) @ field[:, 1] for field in fields]
+        Q, alpha = self.Q(z[::-1], 8)[0][4:].mean(), 2*np.pi*self.shift(two, self.P8, z)
+        index = np.sqrt(two[0] + sum(delta/(1 + 1j*w*tau) for delta, tau in two[1]))
+        wave = np.exp(-1j*w*index/C0*4e-3*(1 + Q/(1j*w + alpha)))
+        np.testing.assert_allclose(fifth/first/wave, 1, atol=0.03)
+
+    def test_multigrid(self):
+        # The outer grid is built twice, as the inner one allows a longer timestep: poles of 4 ps are
+        # long enough only for the second one. There one body gets its only pole, and the other one
+        # a smaller shift. The shift is worked out once for each timestep, for all PMLs. The run ends
+        # with an error if the fields overflow
+        z, alpha = list(range(21)), np.linspace(0, 2*np.pi, 33).tolist()
+        r = [4, 5, 6, 7, 8, 8.4, 8.8, 9.2, 9.6, 10, 10.4, 10.8]
+        short, both = (4, [(400, 4e-12)], 0), (4, [(400, 4e-12), (400, 50e-12)], 0)
+        outer = [both + ([8.4, alpha[12], 3], [10, alpha[16], 9]),
+                 short + ([8.4, alpha[3], 3], [10, alpha[9], 9]),
+                 (4, [(1, 1e-9)], 0, [8.4, alpha[3], 9], [10, alpha[9], 11])]
+        inner = [self.foam + ([4, alpha[3], 3], [6, alpha[9], 9])]
+        shifts, _ = _run_debye_pml(
+            [({'CoordSystem': 1, 'MultiGrid': [7.5]}, 100, ['PEC']*4 + self.P8, [r, alpha, z],
+              bodies, [[9.2, alpha[6], 9], [9.2, alpha[6], 11]]) for bodies in (outer, inner)])
+        for found, mats in zip(shifts, (((4, both[1][1:]), both), (self.foam, self.foam))):
+            np.testing.assert_allclose(found, [self.shift(mat, self.P8, z, ends=True)
+                                               for mat in mats], rtol=1e-5)
+
+    def test_metal_in_a_pml(self):
+        # a pole changes the field at a good conductor by 0.4 %, also in a PML, which leaves these
+        # voltages out; the second body gives both models the same frequency shift
+        cases, pole = [], [(40, 50e-12)]
+        for n in range(3):
+            turn = lambda v: v[n:] + v[:n]
+            for poles in (pole, []):
+                cases.append(({}, 400, sum(turn([['PEC']*2]*2 + [self.P8]), []),
+                              turn([list(range(9))]*2 + [list(range(21))]),
+                              [(4, poles, 2500, turn([0, 3, 0]), turn([8, 4, 20])),
+                               (4, pole, 0, turn([0, 7, 0]), turn([8, 8, 20]))],
+                              [turn([4, 6, 10]), turn([4, 6, 11]), turn([4, 4, 14])]))
+        fields = _run_debye_pml(cases)[1]
+        for field, other in zip(fields[::2], fields[1::2]):
+            largest = np.abs(other).max(axis=0)
+            np.testing.assert_allclose(field/largest, other/largest, atol=0.01)
+
+    def test_echo(self):
+        # against a box that is 10 cells larger on each side of x and y. Where the PMLs overlap, the
+        # components along them are exact, the third one nearly
+        cases = []
+        for stop in ([4, 4, 1], [3, 3, 2]):
+            for more in (0, 10):
+                xy = list(range(-8 - more, 15 + more))
+                cases.append(({}, 600, self.P8*2 + ['PEC']*2, [xy, xy, list(range(4))],
+                              [self.foam + ([xy[0]]*2 + [0], [xy[-1]]*2 + [3])],
+                              [[3, 3, 1], stop, [1.5, 1.5, 1.5]]))
+        fields = _run_debye_pml(cases)[1]
+        for field, larger, limit in zip(fields[::2], fields[1::2], (3e-4, 0.03)):
+            larger = larger[:, 1:]
+            np.testing.assert_allclose(field[:, 1:], larger, atol=limit*np.abs(larger).max())
+
+
 if __name__ == '__main__':
     unittest.main()

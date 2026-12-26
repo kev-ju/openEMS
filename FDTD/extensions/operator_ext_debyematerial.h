@@ -21,6 +21,11 @@
 #include "operator_ext_dispersive.h"
 #include "FDTD/operator.h"
 
+//! A Debye pole needs its relaxation time resolved by the timestep. The
+//! trapezoidal update stays stable up to dT/tau of about 0.35, independent of
+//! d_eps, so refuse a pole below three timesteps per relaxation time.
+#define DEBYE_MIN_TAU_PER_DT 3.0
+
 //! Operator extension for an n-term Debye dispersive material
 /*!
   eps_r(w) = eps_inf + sum_k d_eps_k / (1 + j w tau_k)

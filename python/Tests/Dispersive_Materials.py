@@ -25,9 +25,14 @@
     PMLs, against the same channel 200 mm longer at each end, whose echoes arrive
     after the record.  The difference at the probe is what the PMLs reflect.
 
+ 6. Debye layers along the channel, a ceramic between two of a water-loaded foam,
+    into the upper PML: the field must not grow there.  Again against a longer
+    channel, whose PMLs the field reaches later.
+
  Pass criteria (per case, 2 .. 9 GHz)
    max |T_fdtd - T_analytic| < 0.05
    Debye in the PML: difference < -45 dB of the largest value
+   Debye layers in the PML: difference < -20 dB of the largest value (5 .. 35 GHz)
    Double Drude: max(dB(|T|)) deviation < 0.5 dB (no reflection at any frequency)
 
  Tested with
@@ -103,6 +108,43 @@ def run(Sim_Path, material_fn=None, fill=None):
     # field probe file columns: t/s, Ex, Ey, Ez
     data = np.loadtxt(os.path.join(Sim_Path, 'et_trans'), comments='%')
     return DFT_time2freq(data[:, 0], data[:, 1], freq)
+
+
+def run_layers(Sim_Path, extra):
+    """ Run the channel with the layers of case 6, made that many cells longer at each
+    end, and return the probe spectrum Ex, 5 .. 35 GHz. """
+    h, dz, inside = 0.09, 0.04, 24
+    FDTD = openEMS(NrTS=20000, EndCriteria=0)
+    FDTD.SetGaussExcite(20e9, 19e9)
+    FDTD.SetBoundaryCond(['PEC', 'PEC', 'PMC', 'PMC', 'PML_8', 'PML_8'])
+
+    CSX = ContinuousStructure()
+    FDTD.SetCSX(CSX)
+    mesh = CSX.GetGrid()
+    mesh.SetDeltaUnit(unit)
+    mesh.AddLine('x', h*np.arange(18))
+    mesh.AddLine('y', h*np.arange(3))
+    mesh.AddLine('z', dz*np.arange(-8 - extra, inside + 8 + extra + 1))
+
+    # from 3 cells in front of the PML to its end, but drawn before it and moved there
+    move   = (3 + 8 + extra + 1)*dz
+    z0, z1 = (inside - 3)*dz - move, (inside + 8 + extra)*dz - move
+    foam = CSPropDebyeMaterial(CSX.GetParameterSet(), order=1, epsilon=1.2)
+    foam.SetName('foam')
+    foam.SetDispersiveMaterialProperty(0, eps_delta=15, eps_relax=50e-12)
+    CSX.AddProperty(foam)
+    ceramic = CSX.AddMaterial('ceramic', epsilon=65)
+    for mat, x0, x1 in ((foam, 0, 8), (ceramic, 8, 9), (foam, 9, 17)):
+        mat.AddBox([x0*h, 0, z0], [x1*h, 2*h, z1]).AddTransform('Translate', [0, 0, move])
+
+    exc = CSX.AddExcitation('plane', exc_type=0, exc_val=[1, 0, 0])
+    exc.AddBox([0, 0, 2*dz], [17*h, 2*h, 2*dz])
+    probe = CSX.AddProbe('et_layers', p_type=2)
+    probe.AddPoint([5.5*h, h, (inside - 2)*dz])
+
+    FDTD.Run(Sim_Path, cleanup=True, exact_endcriteria=True)
+    data = np.loadtxt(os.path.join(Sim_Path, 'et_layers'), comments='%')
+    return DFT_time2freq(data[:, 0], data[:, 1], np.linspace(5e9, 35e9, 31))
 
 
 def difference_dB(E, E_long):
@@ -225,6 +267,15 @@ print(f'  max reflection = {R_dB:.1f} dB')
 assert R_dB < -45, \
     f'FAIL [Debye in the PML]: the PMLs reflect {R_dB:.1f} dB, expected < -45 dB'
 print('PASS [Debye in the PML]')
+
+print('Running Debye layers in the PML...')
+E_pml, E_long = [run_layers(os.path.join(tempfile.gettempdir(), 'Dispersive_Layers_%d' % extra),
+                            extra) for extra in (0, 100)]
+R_dB = difference_dB(E_pml, E_long)
+print(f'  max difference = {R_dB:.1f} dB')
+assert R_dB < -20, \
+    f'FAIL [Debye layers in the PML]: {R_dB:.1f} dB from the long channel, expected < -20 dB'
+print('PASS [Debye layers in the PML]')
 
 print('PASS')
 
