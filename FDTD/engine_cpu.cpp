@@ -496,10 +496,13 @@ bool Engine_CPU::BuildBlockedPlans(unsigned int numThreads, Engine_BlockedChoice
 			--k;
 		if (k<2)
 			why = "the smallest tile is too large for a thread's share of the cache";
-		else if (lines*lineBytes < 1.25*cache)   // measured: blocked at 1.3x the cache 15-20% faster, at 1.1x and below slower
+		else if (lines*lineBytes < cache)
 			why = "the model fits the cache";
 		else
 		{
+			// just above the cache size it depends on the processor whether blocking pays, the trials find out: at 1.1x
+			// it was slower on a Ryzen 7 5800X, at 1.2x 50 % faster on a Ryzen 9 9950X3D2
+
 			// two tiles per thread at least: smaller ones on a narrow model (measured, 32x32x2000 cells on 8 threads:
 			// 3:7 in 4x4 tiles 1521 MC/s, 4:9 in 3x3 1464, the flat sweep 941)
 			while ((k>=2) && (Engine_BlockedPlan::TileCount(numLines[m_SplitAxis], 2*k+1)*Engine_BlockedPlan::TileCount(numLines[m_MidAxis], 2*k+1) < 2*numThreads))

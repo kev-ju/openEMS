@@ -25,6 +25,8 @@
    the same with a PML on an x face, too: 3 runs per line also in its side, a
      profile, a long UPML run and a profile; the GPU engine's model keeps a run
      per layer there
+   vacuum in a PEC box and a cache just larger and just smaller than the model:
+     temporal blocking only with the smaller one
 
  Run with --engine=cpu -v; `--debug-operator` writes the whole model to
  cellmodel_dump.h5 (CellModel::Dump(): class, set and run per edge, the sets,
@@ -65,8 +67,8 @@ def model(lines, boundary, metal_block=None, layers=False):
     return FDTD
 
 
-def counts(FDTD, name, env=None, engine='cpu'):
-    """ the counts line of the engine for a run of FDTD """
+def output(FDTD, name, env=None, engine='cpu', **options):
+    """ what openEMS prints in a run of FDTD """
     Sim_Path = os.path.join(tempfile.gettempdir(), 'CPU_CellModel_' + name)
     log_file = Sim_Path + '.log'
     for k, v in (env or {}).items():
@@ -77,7 +79,7 @@ def counts(FDTD, name, env=None, engine='cpu'):
         with open(log_file, 'w') as log:
             os.dup2(log.fileno(), 1)
             try:
-                FDTD.Run(Sim_Path, cleanup=True, engine=engine, exact_endcriteria=True, verbose=1)
+                FDTD.Run(Sim_Path, cleanup=True, engine=engine, exact_endcriteria=True, verbose=1, **options)
             finally:
                 try:   # flush the C stdio buffer of the openEMS library
                     ctypes.CDLL(ctypes.util.find_library('c')).fflush(None)
@@ -89,8 +91,12 @@ def counts(FDTD, name, env=None, engine='cpu'):
         for k in (env or {}):
             del os.environ[k]
     with open(log_file) as log:
-        text = log.read()
-    m = re.search(r'^CellModel: counts: (.*)$', text, re.M)
+        return log.read()
+
+
+def counts(FDTD, name, env=None, engine='cpu'):
+    """ the counts line of the engine for a run of FDTD """
+    m = re.search(r'^CellModel: counts: (.*)$', output(FDTD, name, env, engine), re.M)
     assert m, 'FAIL [{}]: no counts line of the cell model in the output of the {} engine'.format(
         name, engine)
     c = {k: int(v) for k, v in re.findall(r'(\w+) (\d+)', m.group(1))}
@@ -136,5 +142,15 @@ assert c['runs'] == expected, 'FAIL [pml_side]: {} runs, expected {}'.format(c['
 # the gpu engine updates single cells: its model keeps a run per layer there
 c = counts(model(uniform, walls), 'pml_side_gpu', engine='gpu-reference')
 assert c['runs'] > expected, 'FAIL [pml_side_gpu]: {} runs, expected > {}'.format(c['runs'], expected)
+
+# 5) temporal blocking is tried if the model is larger than the cache
+def blocking(cache):
+    """ the output with a cache of that many MiB; two threads, so that the share of one is smaller """
+    return output(model(uniform, ['PEC']*6), 'blocking', env={'OPENEMS_CPU_CACHE': str(cache)}, numThreads=2)
+
+
+size = float(re.search(r'; the model ([\d.]+) MiB', blocking(1)).group(1))
+assert 'blocking: the model fits the cache' in blocking(1.001*size), 'FAIL [blocking]: tried in a larger cache'
+assert 'Engine_CPU: temporal blocking' in blocking(0.999*size), 'FAIL [blocking]: not tried in a smaller cache'
 
 print('PASS')
