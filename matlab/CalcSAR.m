@@ -5,6 +5,7 @@ function CalcSAR(sar_fn, sar_out, varargin)
 %
 % Note: No averaging method like IEEE_62704 are (yet) validated
 %       according to the IEC/IEEE-62704-1!
+%       On a cylindrical mesh the averaging cube is bent along alpha.
 %
 % parameter:
 % - sar_fn:   hdf5 file with SAR raw data as created by a dump box

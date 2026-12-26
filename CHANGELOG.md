@@ -165,6 +165,9 @@ to what a user notices, in a few lines; the details belong in the commit.
   alpha lines: its power was too low, with 32 alpha lines by about 6 %.
 - A current probe around the whole axis of a closed cylindrical mesh missed one
   alpha cell: with 32 alpha lines the current was 3 % too low.
+- The 1 g and 10 g SAR on a cylindrical mesh could be far too low, e.g. by a
+  factor of 5, and depended on the drawing unit. Raw SAR data of an older version
+  are refused if their alpha widths are wrong: run the simulation again.
 - A probe or field dump from alpha = 0 to 360 degrees covered only half of the
   circle on a closed mesh from -180 to 180 degrees. A smaller box that crosses
   the first alpha line is still cut off there, now with a warning.

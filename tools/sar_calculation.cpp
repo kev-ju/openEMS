@@ -18,8 +18,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <numeric>
 #include "sar_calculation.h"
 #include "cfloat"
+#include "constants.h"
 #include "useful.h"
 #include "array_ops.h"
 #include "global.h"
@@ -62,6 +64,7 @@ void SAR_Calculation::Reset()
 		delete[] m_lines[n];
 		m_lines[n]=NULL;
 	}
+	m_cellRadius = NULL;
 	m_posInOutput.Reset();
 	if (m_cleanup_cell_data)
 	{
@@ -418,6 +421,22 @@ bool SAR_Calculation::ReadFromHDF5(std::string h5_fn)
 
 	SetNumLines(m_numLines);
 	SetCellWidth(cellWidth);
+	if (meshType==1)
+	{
+		SetCellRadius(m_lines[0]);
+		if (m_numLines[1]>1)
+		{
+			// older versions have written the angles times the drawing unit
+			const double distance = m_lines[1][1]-m_lines[1][0];
+			if (fabs((cellWidth[1][0]+cellWidth[1][1])/2-distance) > 1e-6*distance)
+			{
+				cerr << "SAR_Calculation::CalcFromHDF5: Error, the cell widths in alpha do not match the mesh: "
+				     << "the file is from an older openEMS version, please run the simulation again." << endl;
+				Reset();
+				return false;
+			}
+		}
+	}
 
 	ArrayLib::ArrayNIJK<complex<float>> E_fd_data;
 	for (size_t n=0;n<freq.size();++n)
@@ -677,7 +696,8 @@ void SAR_Calculation::DoAutoRange()
 	}
 
 	for (int n=0;n<3;++n)
-		SetSubRange(n, min_idx[n], max_idx[n]);
+		if ((n!=1) || (m_cellRadius==NULL)) // cubes bent along alpha may need any of the alpha cells
+			SetSubRange(n, min_idx[n], max_idx[n]);
 }
 
 void SAR_Calculation::CheckAutoRange()
@@ -851,15 +871,30 @@ bool SAR_Calculation::GetCubicalMass(unsigned int pos[3], double box_size, unsig
 	}
 	bool face_valid=true;
 	double n_box_size;
+	double half_edge[3] = {box_size, box_size, box_size};
+	unsigned int center[3] = {pos[0], pos[1], pos[2]};
+	if (m_cellRadius!=NULL)
+	{
+		// a cube bent along alpha: its edge is an arc at the radius of its center, inside of the mesh
+		double radius = m_cellRadius[pos[0]];
+		if (disabledFace==0)
+			radius = min(radius + box_size - m_cellWidth[0][pos[0]]/2, m_cellRadius[m_numLines[0]-1]);
+		else if (disabledFace==1)
+			radius -= box_size - m_cellWidth[0][pos[0]]/2;
+		half_edge[1] = (radius*PI>box_size) ? box_size/radius : PI;
+		// start and stop count on across the first alpha line of a closed mesh
+		if (m_closedAlpha)
+			center[1] += m_numLines[1];
+	}
 	for (int n=0;n<3;++n)
 	{
-		n_box_size = box_size;
+		n_box_size = half_edge[n];
 		// check start position
-		start[n]=pos[n];
+		start[n]=center[n];
 		partial_start[n]=1;
 		float dist=m_cellWidth[n][pos[n]]/2;
 		if ((disabledFace==2*n) || (disabledFace==2*n+1))
-			n_box_size = 2*box_size - m_cellWidth[n][pos[n]]/2;
+			n_box_size = 2*half_edge[n] - m_cellWidth[n][pos[n]]/2;
 
 		if (disabledFace!=2*n)
 		{
@@ -872,19 +907,19 @@ bool SAR_Calculation::GetCubicalMass(unsigned int pos[3], double box_size, unsig
 					break;
 				}
 				--start[n];
-				dist+=m_cellWidth[n][start[n]];
+				dist+=m_cellWidth[n][start[n]%m_numLines[n]];
 			}
 
 			if (partial_start[n]!=-1)
 			{   // box ends inside stop[n] voxel
-				partial_start[n]=1-(dist-n_box_size)/m_cellWidth[n][start[n]];
+				partial_start[n]=1-(dist-n_box_size)/m_cellWidth[n][start[n]%m_numLines[n]];
 			}
-			if ((partial_start[n]!=-1) && (pos[n]==start[n]))
-				partial_start[n]=2*n_box_size/m_cellWidth[n][start[n]];
+			if ((partial_start[n]!=-1) && (center[n]==start[n]))
+				partial_start[n]=2*n_box_size/m_cellWidth[n][pos[n]];
 		}
 
 		// check stop position
-		stop[n]=pos[n];
+		stop[n]=center[n];
 		partial_stop[n]=1;
 		dist=m_cellWidth[n][pos[n]]/2;
 		if (disabledFace!=2*n+1)
@@ -898,17 +933,21 @@ bool SAR_Calculation::GetCubicalMass(unsigned int pos[3], double box_size, unsig
 					break;
 				}
 				++stop[n];
-				dist+=m_cellWidth[n][stop[n]];
+				dist+=m_cellWidth[n][stop[n]%m_numLines[n]];
 			}
 
 			if (partial_stop[n]!=-1)
 			{   // box ends inside stop[n] voxel
-				partial_stop[n]=1-(dist-n_box_size)/m_cellWidth[n][stop[n]];
+				partial_stop[n]=1-(dist-n_box_size)/m_cellWidth[n][stop[n]%m_numLines[n]];
 			}
-			if ((partial_stop[n]!=-1) && (pos[n]==stop[n]))
-				partial_stop[n]=2*n_box_size/m_cellWidth[n][stop[n]];
+			if ((partial_stop[n]!=-1) && (center[n]==stop[n]))
+				partial_stop[n]=2*n_box_size/m_cellWidth[n][pos[n]];
 		}
 	}
+
+	// a cube that ends on the axis of a closed mesh is not outside of the domain
+	if (m_closedAlpha && (partial_start[0]==-1) && (m_cellRadius[0]<0.501*m_cellWidth[0][0]))
+		partial_start[0]=1;
 
 	for (int n=0;n<3;++n)
 	{
@@ -935,6 +974,7 @@ bool SAR_Calculation::GetCubicalMass(unsigned int pos[3], double box_size, unsig
 
 		for (f_pos[1]=start[1];f_pos[1]<=stop[1];++f_pos[1])
 		{
+			const unsigned int cell_y = f_pos[1]%m_numLines[1];
 			weight[1]=1;
 			if (f_pos[1]==start[1])
 				weight[1]*=abs(partial_start[1]);
@@ -949,12 +989,12 @@ bool SAR_Calculation::GetCubicalMass(unsigned int pos[3], double box_size, unsig
 				if (f_pos[2]==stop[2])
 					weight[2]*=abs(partial_stop[2]);
 
-				cell_vol = (*m_cell_volume)(f_pos[0], f_pos[1], f_pos[2])*weight[0]*weight[1]*weight[2];
+				cell_vol = (*m_cell_volume)(f_pos[0], cell_y, f_pos[2])*weight[0]*weight[1]*weight[2];
 
-				mass += (*m_cell_density)(f_pos[0], f_pos[1], f_pos[2])*cell_vol;
+				mass += (*m_cell_density)(f_pos[0], cell_y, f_pos[2])*cell_vol;
 				volume += cell_vol;
 
-				if ((*m_cell_density)(f_pos[0], f_pos[1], f_pos[2])==0)
+				if ((*m_cell_density)(f_pos[0], cell_y, f_pos[2])==0)
 					bg_volume += cell_vol;
 				else
 				{
@@ -998,6 +1038,7 @@ void SAR_Calculation::CalcCubicalSAR(double* vx_sar, unsigned int start[3], unsi
 
 		for (f_pos[1]=start[1];f_pos[1]<=stop[1];++f_pos[1])
 		{
+			const unsigned int cell_y = f_pos[1]%m_numLines[1];
 			weight[1]=1;
 			if (f_pos[1]==start[1])
 				weight[1]*=abs(partial_start[1]);
@@ -1012,7 +1053,7 @@ void SAR_Calculation::CalcCubicalSAR(double* vx_sar, unsigned int start[3], unsi
 				if (f_pos[2]==stop[2])
 					weight[2]*=abs(partial_stop[2]);
 
-				loc = m_cell_density->linearIndex({f_pos[0], f_pos[1], f_pos[2]});
+				loc = m_cell_density->linearIndex({f_pos[0], cell_y, f_pos[2]});
 				if (m_cell_density->data(loc)>=0)
 				{
 					mass += m_cell_density->data(loc)*m_cell_volume->data(loc)*weight[0]*weight[1]*weight[2];
@@ -1047,6 +1088,7 @@ void SAR_Calculation::AssignUsedSAR(double* vx_sar, unsigned int start[3], unsig
 
 		for (f_pos[1]=start[1];f_pos[1]<=stop[1];++f_pos[1])
 		{
+			const unsigned int cell_y = f_pos[1]%m_numLines[1];
 			if ( ((f_pos[1]==start[1]) && (partial_start[1]!=1)) || ((f_pos[1]==stop[1]) && (partial_stop[1]!=1)) )
 				is_partial[1]=true;
 			else
@@ -1061,7 +1103,7 @@ void SAR_Calculation::AssignUsedSAR(double* vx_sar, unsigned int start[3], unsig
 
 				if ( (!is_partial[0] && !is_partial[1] && !is_partial[2]) || m_markPartialAsUsed)
 				{
-					loc = m_cell_density->linearIndex({f_pos[0], f_pos[1], f_pos[2]});
+					loc = m_cell_density->linearIndex({f_pos[0], cell_y, f_pos[2]});
 					out_loc = m_posInOutput.data(loc);
 					if (out_loc==0)
 						continue;
@@ -1379,6 +1421,10 @@ bool SAR_Calculation::CalcAveragedSAR(unsigned int numThreads)
 	m_Unused=0;
 	m_AirVoxel=0;
 	m_step1_case1=m_step1_case2=m_step1_no_conv=0;
+
+	m_closedAlpha = false;
+	if (m_cellRadius!=NULL)
+		m_closedAlpha = accumulate(m_cellWidth[1], m_cellWidth[1]+m_numLines[1], 0.0) > 2*PI-1e-6;
 
 	unsigned int out_num_lines[3] = {(unsigned int)m_cellIndices[0].size(),(unsigned int)m_cellIndices[1].size(),(unsigned int)m_cellIndices[2].size()};
 	ArrayLib::ArrayIJK<bool> Vx_Used("vx_used", out_num_lines);

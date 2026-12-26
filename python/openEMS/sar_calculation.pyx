@@ -127,6 +127,8 @@ cdef class SAR_Calculation:
         -----
         None of the methods is validated according to IEC/IEEE-62704-1.
 
+        On a cylindrical mesh the cube follows the mesh, it is bent along alpha.
+
         See Also
         --------
         SetAveragingMass

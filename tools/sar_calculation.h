@@ -69,6 +69,11 @@ public:
 	//! Set cell width in all direcitions. (mandatory information for averaging)
 	void SetCellWidth(double* cellWidth[3]);
 
+	/*! Set the radius of the cell centers in m, only for a cylindrical mesh. (mandatory for averaging)
+	  The cell widths in alpha are angles in rad then, and the averaging cube is bent along alpha.
+	  */
+	void SetCellRadius(const double* cellRadius) {m_cellRadius=cellRadius;}
+
 	//! Set the averaging mass in kg. (mandatory information for averaging)
 	void SetAveragingMass(float mass) {m_avg_mass=mass;}
 
@@ -124,6 +129,8 @@ protected:
 
 	bool m_cleanup_cell_data = false;
 	double* m_cellWidth[3];
+	const double* m_cellRadius; // set on a cylindrical mesh only
+	bool m_closedAlpha;         // the cells go once around the axis
 	ArrayLib::ArrayIJK<float>* m_cell_volume;
 	ArrayLib::ArrayIJK<float>* m_cell_density;
 

@@ -226,9 +226,11 @@ void ProcessFieldsSAR::DumpFDData()
 	double* cellWidth[3];
 	for (int n=0;n<3;++n)
 	{
+		// the width in alpha is an angle, it has no unit
+		const double scale = ((m_Mesh_Type==CYLINDRICAL_MESH) && (n==1)) ? 1 : Op->GetGridDelta();
 		cellWidth[n]=new double[numLines[n]];
 		for (unsigned int i=0;i<numLines[n];++i)
-			cellWidth[n][i]=Op->GetDiscDelta(n,posLines[n][i])*Op->GetGridDelta();
+			cellWidth[n][i]=Op->GetDiscDelta(n,posLines[n][i])*scale;
 	}
 
 	if (m_DumpType == SAR_RAW_DATA)
@@ -276,6 +278,13 @@ void ProcessFieldsSAR::DumpFDData()
 		}
 		SAR_Calc.SetCellDensities(&cell_density);
 		SAR_Calc.SetCellWidth(cellWidth);
+		vector<double> cellRadius;
+		if (m_Mesh_Type==CYLINDRICAL_MESH)
+		{
+			for (unsigned int i=0;i<numLines[0];++i)
+				cellRadius.push_back(discLines[0][i]*Op->GetGridDelta());
+			SAR_Calc.SetCellRadius(cellRadius.data());
+		}
 		SAR_Calc.SetCellVolumes(&cell_volume);
 
 		for (size_t n = 0; n<m_FD_Samples.size(); ++n)
