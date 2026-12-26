@@ -102,6 +102,9 @@ to what a user notices, in a few lines; the details belong in the commit.
 
 ### Fixed
 
+- The PML absorbed a Debye material as if it had no poles: a circuit board
+  laminate running into it reflected about -35 dB, a stronger pole up to
+  -20 dB. It now reflects as little as a material without dispersion.
 - Lumped elements inside a lossy or dispersive material or on a conducting
   sheet replace the material of their mesh edges, as they do on metal. Before,
   the fields could grow without bound, or the sheet shorted the element (#266).
