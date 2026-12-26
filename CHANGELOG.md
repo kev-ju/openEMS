@@ -109,6 +109,8 @@ to what a user notices, in a few lines; the details belong in the commit.
   silently disabled all options after it.
 - A node-interpolated B-field dump of a closed cylindrical mesh was zero on
   its first alpha line.
+- A cylindrical mesh with uneven alpha steps gave wrong fields next to each
+  change of the step, and resonance frequencies off by up to about 1 %.
 - An aborted simulation reports the abort, not the max. number of timesteps.
 - The magnetic field beside the line where two Mur boundaries meet increased
   forever, and with it the energy: the end criteria could stay out of reach.
@@ -120,6 +122,8 @@ to what a user notices, in a few lines; the details belong in the commit.
 - Simulations with more than about 1.4 billion mesh nodes corrupted memory,
   and several counts and dumps were wrong above 2 to 4 billion nodes.
 - A SAR dump needs 24 bytes per dumped cell and frequency less memory.
+- The cell volumes of a SAR dump on a cylindrical mesh were too small, those at
+  r=0 by a factor of 4, and with them its total mass and power.
 - `Write2XML()` crashed when no excitation or no structure was set.
 - A delayed excitation injected its first sample before the delay.
 - Lumped RLC elements (series, or parallel with an L and no C) could turn the

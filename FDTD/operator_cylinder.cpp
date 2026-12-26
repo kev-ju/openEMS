@@ -64,6 +64,14 @@ double Operator_Cylinder::GetRawDiscDelta(int ny, const int pos) const
 	return Operator::GetRawDiscDelta(ny,pos);
 }
 
+// The first dual cell of a closed alpha mesh is half of the last and half of the first cell
+double Operator_Cylinder::GetDiscDelta(int n, unsigned int pos, bool dualMesh) const
+{
+	if (CC_closedAlpha && dualMesh && (n==1) && (pos==0))
+		return 0.5*(GetRawDiscDelta(1,-1) + GetRawDiscDelta(1,0));
+	return Operator::GetDiscDelta(n,pos,dualMesh);
+}
+
 void Operator_Cylinder::WrapAlpha(const double coords[3], double wrapped[3]) const
 {
 	wrapped[0] = coords[0];
@@ -178,7 +186,7 @@ double Operator_Cylinder::GetNodeArea(int ny, const unsigned int pos[3], bool du
 	if (pos[0]>=numLines[0]) return 0.0;
 	if (ny==2)
 	{
-		double da = Operator::GetEdgeLength(1,pos,dualMesh)/gridDelta;
+		double da = Operator::GetEdgeLength(1,pos,!dualMesh)/gridDelta;
 		double r1,r2;
 
 		if (dualMesh)
@@ -251,7 +259,8 @@ double Operator_Cylinder::GetMinMeshStep() const
 
 double Operator_Cylinder::GetCellVolume(const unsigned int pos[3], bool dualMesh) const
 {
-	return GetEdgeArea(2,pos,dualMesh)*GetEdgeLength(2,pos,dualMesh);
+	// the z-face of a cell is the area of an edge of the other mesh
+	return GetEdgeArea(2,pos,!dualMesh)*GetEdgeLength(2,pos,dualMesh);
 }
 
 double Operator_Cylinder::GetEdgeArea(int ny, const unsigned int pos[3], bool dualMesh) const
@@ -277,7 +286,7 @@ void Operator_Cylinder::GetECGeometry(int n, bool dual, const unsigned int pos[3
 		area = other[2][pos[2]] * other[0][pos[0]];
 	else             // GetNodeArea(2): the ring segment
 	{
-		const double da = length[1][pos[1]]/gridDelta;
+		const double da = other[1][pos[1]]/gridDelta;
 		double r1, r2;
 		if (dual)
 		{
