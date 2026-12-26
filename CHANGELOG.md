@@ -198,6 +198,10 @@ to what a user notices, in a few lines; the details belong in the commit.
   was 0. A recording box with a single face works.
 - Python: `CalcPort()` of a waveguide port takes a list of frequencies, like
   the other ports.
+- A body with a magnetic loss (`sigma`) had twice this loss on one surface and
+  none on the opposite one, for a magnetic field that goes through them: a thin
+  absorber or ferrite sheet could lose several times too much. The loss of a
+  surface is now right at the center frequency of the excitation.
 
 ### Build
 

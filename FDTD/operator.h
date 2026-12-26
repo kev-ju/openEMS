@@ -366,6 +366,12 @@ protected:
 	//! Calculate the effective/averaged material properties at the given position and direction ny.
 	virtual bool Calc_EffMatPos(int ny, const unsigned int* pos, double* EffMat, const std::vector<CSPrimitives*>& vPrims) const;
 
+	//! The effective mue and sigma of an H edge (EffMat[2] and EffMat[3]) from its two half cells
+	/*!
+	  With a loss they are exact at the center frequency of the excitation, without one at any.
+	  */
+	void AverageMueSigma(const double length[2], const double mue[2], const double sigma[2], double* EffMat) const;
+
 	virtual bool AverageMatCellCenter(int ny, const unsigned int* pos, double* EffMat, const std::vector<CSPrimitives*>& vPrims) const;
 
 	virtual bool AverageMatQuarterCell(int ny, const unsigned int* pos, double* EffMat, const std::vector<CSPrimitives*>& vPrims) const;

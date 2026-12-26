@@ -285,6 +285,56 @@ class Test_AbsorbingSheet(unittest.TestCase):
             self.assertEqual(used, lines, f'normal positive: {positive}, type: {abc_type}')
 
 
+class Test_MagneticLoss(unittest.TestCase):
+    """ A stack of thin layers, one with a magnetic loss, fills a cavity; H goes straight through it.
+    Then length/mue adds up (the complex mue), which gives the resonance and its decay. """
+
+    def _check_resonance(self, mue, excite, bandwidth, **kw):
+        """ mue: of the lossy layers; bandwidth: the arguments of excite in units of the resonance """
+        mue = np.array([mue, 1.5, 4]*3)
+        length = np.array([0.01, 0.015, 0.005]*3)
+        z = np.append(0, np.cumsum(length))
+        length[[0, -1]] /= 2   # the magnetic walls are in the middle of the first and last cell
+        f0 = C0/2 / np.sqrt((sum(length) / sum(length/mue)).real)   # 1 m wide
+        f_res = f0   # of the decaying oscillation, complex: the loss of a sigma goes with 1/f
+        for _ in range(50):
+            f_res = C0/2 / np.sqrt(sum(length) / sum(length/(mue.real + 1j*mue.imag*f0/f_res)))
+
+        fdtd = openEMS(NrTS=20000, EndCriteria=0, **kw)
+        getattr(fdtd, excite)(*[f0*b for b in bandwidth])
+        fdtd.SetBoundaryCond(['PEC']*4 + ['PMC']*2)
+        csx = ContinuousStructure()
+        fdtd.SetCSX(csx)
+        # a metal wall at x=0, with air behind it
+        csx.DefineGrid({'x': np.arange(-1, 13)/12, 'y': [0, 0.05, 0.1], 'z': z}, 1)
+        csx.AddMetal('wall').AddBox([0, 0, 0], [0, 0.1, z[-1]])
+        for n, m in enumerate(mue):
+            layer = csx.AddMaterial(f'layer{n}', mue=[1, 1, m.real], sigma=[0, 0, -m.imag * 2*np.pi*f0 * 4e-7*np.pi])
+            layer.AddBox([0, 0, z[n]], [1, 0.1, z[n+1]])
+        mode = csx.AddExcitation('mode', exc_type=0, exc_val=[0, 1, 0])
+        mode.SetWeightFunction(['0', 'sin(pi*x)', '0'])
+        mode.AddBox([0, 0, 0], [1, 0.1, z[-1]])
+        csx.AddProbe('ut', p_type=0).AddBox([0.5, 0, z[4]], [0.5, 0.1, z[4]])
+        cwd = os.getcwd()   # Run() changes into the simulation path
+        with tempfile.TemporaryDirectory() as path:
+            try:
+                fdtd.Run(path, verbose=0)
+                t, u = np.loadtxt('ut', comments='%').T
+            finally:
+                os.chdir(cwd)
+        # after the pulse u is one decaying oscillation: u[n+1] = p*u[n] + q*u[n-1]
+        step = int(1/f0/8 / t[1])
+        u = u[np.searchsorted(t, 5/f0)::step]
+        p, q = np.linalg.lstsq(np.array([u[1:-1], u[:-2]]).T, u[2:], rcond=None)[0]
+        f = np.log(np.roots([1, -p, -q])[0]) / (2j*np.pi*step*t[1])
+        np.testing.assert_allclose([abs(f.real), f.imag], [f_res.real, f_res.imag], rtol=0.01)
+
+    def test_thin_layers(self):
+        self._check_resonance(3-9j, 'SetGaussExcite', [1, 1], CellConstantMaterial=True)
+        self._check_resonance(3-9j, 'SetGaussExcite', [0.5, 2])   # the band begins at 0 Hz
+        self._check_resonance(3-0.15j, 'SetDiracExcite', [2])     # no frequency at all
+
+
 class Test_CreateNF2FFBox(unittest.TestCase):
     """The recording directions are derived from the boundary conditions, but
     must be overridable: an antenna whose feed crosses one face needs that

@@ -17,6 +17,7 @@
 
 #include <fstream>
 #include <atomic>
+#include <complex>
 #include <cstring>
 #include <memory>
 #ifdef __GLIBC__
@@ -1582,9 +1583,25 @@ double Operator::GetMaterialValue(CSProperties* prop, int ny, const double* coor
 	}
 }
 
+// the half cells lie one behind the other along H: the same flux goes through both, and their
+// length/mue adds up, with the complex mue = mue + j*sigma/omega
+void Operator::AverageMueSigma(const double length[2], const double mue[2], const double sigma[2], double* EffMat) const
+{
+	// with a loss, one mue and sigma are exact at a single frequency: the center of the pulse, or of
+	// its band from 0 Hz to fc
+	double frequency = std::max(m_Exc->GetCenterFreq(), 0.5*m_Exc->GetCutOffFreq());
+	if (!frequency)
+		frequency = 1e18;   // a Dirac pulse or a step has none: the limit for high frequencies
+	const double omega = 2*PI*frequency;
+	const std::complex<double> mue0(mue[0], sigma[0]/(omega*MUE0)), mue1(mue[1], sigma[1]/(omega*MUE0));
+	const std::complex<double> average = (length[0]+length[1]) * MUE0 / (length[0]/mue0 + length[1]/mue1);
+	EffMat[2] = average.real();
+	EffMat[3] = average.imag() * omega;
+}
+
 bool Operator::AverageMatCellCenter(int ny, const unsigned int* pos, double* EffMat, const std::vector<CSPrimitives*>& vPrims) const
 {
-	double eps, kappa, mue;   // GetMaterials()
+	double eps, kappa;   // GetMaterials()
 	int n=ny;
 	double coord[3];
 	int nP = (n+1)%3;
@@ -1650,38 +1667,19 @@ bool Operator::AverageMatCellCenter(int ny, const unsigned int* pos, double* Eff
 	loc_pos[0]=pos[0];
 	loc_pos[1]=pos[1];
 	loc_pos[2]=pos[2];
-	double length=0;
-	double delta_ny,sigma;
-	//shift down
-	--loc_pos[n];
-	if (GetCellCenterMaterialAvgCoord(loc_pos,coord))
-	{
-		delta_ny = GetNodeWidth(n,loc_pos,true);
-		GetMaterials(n, coord, 2, 3, mue, sigma, vPrims);
-		EffMat[2] += delta_ny / mue;
-		if (sigma)
-			EffMat[3] += delta_ny / sigma;
-		else
-			EffMat[3] = 0;
-		length+=delta_ny;
-	}
-
+	double length[2], mue[2], sigma[2];
 	//shift up
-	++loc_pos[n];
-	if (GetCellCenterMaterialAvgCoord(loc_pos,coord))
-	{
-		delta_ny = GetNodeWidth(n,loc_pos,true);
-		GetMaterials(n, coord, 2, 3, mue, sigma, vPrims);
-		EffMat[2] += delta_ny / mue;
-		if (sigma)
-			EffMat[3] += delta_ny / sigma;
-		else
-			EffMat[3] = 0;
-		length+=delta_ny;
-	}
+	GetCellCenterMaterialAvgCoord(loc_pos,coord);
+	length[1] = GetNodeWidth(n,pos,true);
+	GetMaterials(n, coord, 2, 3, mue[1], sigma[1], vPrims);
 
-	EffMat[2] = length * MUE0 / EffMat[2];
-	if (EffMat[3]) EffMat[3]=length / EffMat[3];
+	//shift down, on the first line there is no cell: coord stays and the length is 0
+	--loc_pos[n];
+	GetCellCenterMaterialAvgCoord(loc_pos,coord);
+	length[0] = GetNodeWidth(n,loc_pos,true);
+	GetMaterials(n, coord, 2, 3, mue[0], sigma[0], vPrims);
+
+	AverageMueSigma(length, mue, sigma, EffMat);
 
 	for (int n=0; n<4; ++n)
 		if (std::isnan(EffMat[n]) || std::isinf(EffMat[n]))
@@ -1695,7 +1693,7 @@ bool Operator::AverageMatCellCenter(int ny, const unsigned int* pos, double* Eff
 
 bool Operator::AverageMatQuarterCell(int ny, const unsigned int* pos, double* EffMat, const std::vector<CSPrimitives*>& vPrims) const
 {
-	double eps, kappa, mue;   // GetMaterials()
+	double eps, kappa;   // GetMaterials()
 	int n=ny;
 	double coord[3];
 	double shiftCoord[3];
@@ -1768,39 +1766,24 @@ bool Operator::AverageMatQuarterCell(int ny, const unsigned int* pos, double* Ef
 	loc_pos[0]=pos[0];
 	loc_pos[1]=pos[1];
 	loc_pos[2]=pos[2];
-	double length=0;
+	double length[2], mue[2], sigma[2];
 
 	//shift down
 	shiftCoord[n] = coord[n]-delta_M*0.25;
 	shiftCoord[nP] = coord[nP]+deltaP*0.5;
 	shiftCoord[nPP] = coord[nPP]+deltaPP*0.5;
 	--loc_pos[n];
-	double delta_ny = GetNodeWidth(n,loc_pos,true);
-	double sigma;
-	GetMaterials(n, shiftCoord, 2, 3, mue, sigma, vPrims);
-	EffMat[2] = delta_ny / mue;
-	if (sigma)
-		EffMat[3] = delta_ny / sigma;
-	else
-		EffMat[3] = 0;
-	length=delta_ny;
+	length[0] = GetNodeWidth(n,loc_pos,true);
+	GetMaterials(n, shiftCoord, 2, 3, mue[0], sigma[0], vPrims);
 
 	//shift up
 	shiftCoord[n] = coord[n]+delta*0.25;
 	shiftCoord[nP] = coord[nP]+deltaP*0.5;
 	shiftCoord[nPP] = coord[nPP]+deltaPP*0.5;
-	++loc_pos[n];
-	delta_ny = GetNodeWidth(n,loc_pos,true);
-	GetMaterials(n, shiftCoord, 2, 3, mue, sigma, vPrims);
-	EffMat[2] += delta_ny / mue;
-	if (sigma)
-		EffMat[3] += delta_ny / sigma;
-	else
-		EffMat[3] = 0;
-	length+=delta_ny;
+	length[1] = GetNodeWidth(n,pos,true);
+	GetMaterials(n, shiftCoord, 2, 3, mue[1], sigma[1], vPrims);
 
-	EffMat[2] = length * MUE0 / EffMat[2];
-	if (EffMat[3]) EffMat[3]=length / EffMat[3];
+	AverageMueSigma(length, mue, sigma, EffMat);
 
 	for (int n=0; n<4; ++n)
 		if (std::isnan(EffMat[n]) || std::isinf(EffMat[n]))
