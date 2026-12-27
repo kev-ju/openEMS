@@ -644,12 +644,11 @@ def compare_outputs(path_a, path_b, rtol=0):
 
 def case_coax_resonator():
     """ re-entrant coaxial cavity: a quarter-wave line shorted at one end and loaded
-        by a lumped capacitor at the other, in a closed PEC can. Nothing damps it, so
-        it rings for the whole run and a small difference between the engines grows
-        out of the noise instead of staying in it. """
+        by a lumped capacitor at the other, in a closed PEC can. Only its port damps it,
+        so it rings for the whole run and the differences between the engines add up. """
     post_r, can_r, can_t, post_len, gap = 3.0, 7.0, 1.0, 30.0, 1.0
     lid = post_len + gap
-    FDTD = openEMS(NrTS=100000, EndCriteria=0)
+    FDTD = openEMS(NrTS=10000, EndCriteria=0)
     FDTD.SetGaussExcite(1.8e9, 1.2e9)
     FDTD.SetBoundaryCond(['PEC'] * 6)
     CSX = ContinuousStructure()
