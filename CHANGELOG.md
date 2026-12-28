@@ -282,6 +282,9 @@ to what a user notices, in a few lines; the details belong in the commit.
   calculated again unless it is the requested one and the recorded fields are
   unchanged. Without recorded fields it raises an error, before the directivity
   was 0. A recording box with a single face works.
+- Python: the far field of a model with a `PEC` or `PMC` boundary was wrong if this
+  wall was not at 0 (the mirror was at e.g. 1.6 m instead of 1.6 mm), or if the box
+  of `CreateNF2FFBox()` was not drawn exactly to the wall.
 - Python: `CalcPort()` of a waveguide port takes a list of frequencies, like
   the other ports.
 

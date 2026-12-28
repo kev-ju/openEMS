@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Optional, Sequence, Union
 
 from CSXCAD import ContinuousStructure
 from CSXCAD.CSProperties import CSPropDumpBox
+from CSXCAD.CSRectGrid import CoordinateSystem
 
 if TYPE_CHECKING:
     from openEMS._types import (Angles, ComplexArray, FaceMirror, FaceSwitches, FloatArray,
@@ -87,6 +88,13 @@ class nf2ff:
         self.name  = name
         self.start = start
         self.stop  = stop
+
+        # the box is in drawing units, but the recorded mesh in m, and rad along alpha.
+        # The structure may no longer exist when the far field is calculated.
+        grid = CSX.GetGrid()
+        self._unit = [grid.GetDeltaUnit()]*3
+        if grid.GetMeshType() == CoordinateSystem.CYLINDRICAL:
+            self._unit[1] = 1
 
         self.freq  = None
         self.theta = None
@@ -244,8 +252,8 @@ class nf2ff:
             nfc = _nf2ff._nf2ff(self.freq, np.deg2rad(theta), np.deg2rad(phi), center, verbose=verbose)
 
             for ny in range(3):
-                nfc.SetMirror(self.mirror[2*ny]  , ny, self.start[ny])
-                nfc.SetMirror(self.mirror[2*ny+1], ny, self.stop[ny])
+                nfc.SetMirror(self.mirror[2*ny]  , ny, self.start[ny]*self._unit[ny])
+                nfc.SetMirror(self.mirror[2*ny+1], ny, self.stop[ny]*self._unit[ny])
 
             nfc.SetRadius(radius)
 

@@ -398,6 +398,27 @@ class Test_CreateNF2FFBox(unittest.TestCase):
         self.assertEqual(list(nf2ff.directions), [True]*4 + [False, True])
         self.assertEqual(list(nf2ff.mirror), [0, 0, 0, 0, 1, 0])
 
+    def test_box_ends_at_a_mirror(self):
+        # the wall is the mirror, wherever and in whatever order the box is drawn
+        self.fdtd.SetBoundaryCond(['PML_8', 'PMC', 'MUR', 'MUR', 'PEC', 'PML_8'])
+        csx = _make_csx_with_grid()
+        csx.GetGrid().SetLines('x', np.linspace(-50, 50.5, 11))
+        csx.GetGrid().SetLines('z', np.linspace(-5.5, 5, 5))
+        self.fdtd.SetCSX(csx)
+        def check(box, expected, **kw):
+            nf2ff = self.fdtd.CreateNF2FFBox('nf2ff', *box, **kw)
+            np.testing.assert_array_equal([nf2ff.start, nf2ff.stop], expected)
+        for drawn, dtype in (([self.start, self.stop], int), ([[60, -40, 4], [-40, 40, -6]], float)):
+            box = np.array(drawn, dtype)
+            check(box, [[-40, -40, -5.5], [50.5, 40, 4]])
+            for mirror in ([0]*6, [1, 0, 1, 1, 0, 1]):  # none at a wall
+                check(box, drawn, mirror=mirror)
+        for name, wrong in (('start', [0, 0]), ('stop', [0, 0]), ('mirror', [1])):
+            with self.assertRaisesRegex(ValueError, name):
+                self.fdtd.CreateNF2FFBox(**{'start': self.start, 'stop': self.stop, name: wrong})
+        self.fdtd.SetCSX(ContinuousStructure())     # without a mesh
+        check(box, drawn)
+
 
 class Test_LumpedRLC(unittest.TestCase):
     """Series elements and parallel ones with an L.

@@ -24,6 +24,7 @@ cimport openEMS
 from openEMS import ports, nf2ff, automesh
 from pathlib import Path
 
+from CSXCAD.Utilities import CheckVec
 from openEMS.utilities import _format
 
 # the arguments of openEMS()
@@ -1117,7 +1118,8 @@ cdef class openEMS:
         name : str, optional
             Name of the recording and of its files, default 'nf2ff'.
         start, stop : sequence of 3 floats, optional
-            Corners of the box in drawing units, around the whole structure.
+            Corners of the box in drawing units, around the whole structure. At a
+            mirrored PEC or PMC boundary the box always ends at the wall.
         directions : sequence of 6 bool, optional
             Record the faces xmin, xmax, ymin, ymax, zmin, zmax, e.g. without the one a
             feed line passes through.
@@ -1184,8 +1186,8 @@ cdef class openEMS:
             elif BC_type[n]==3:
                 BC_size[n] = self.thisptr.Get_PML_Size(n)+1
 
+        grid = self.__CSX.GetGrid()
         if start is None or stop is None:
-            grid = self.__CSX.GetGrid()
             if not grid.IsValid():
                 raise RuntimeError('CreateNF2FFBox: the mesh is incomplete, set it before, or give start and stop')
             start = np.zeros(3)
@@ -1202,6 +1204,16 @@ cdef class openEMS:
             directions = auto_directions
         if mirror is None:
             mirror = auto_mirror
+        # a wall is a mirror where it is, so the box has to end there
+        start = np.array(CheckVec(start, 'start'), float)
+        stop  = np.array(CheckVec(stop, 'stop'), float)
+        if grid.IsValid() and len(mirror)==6:
+            for n, (first, last) in enumerate(grid.GetSimArea().T):
+                lower, upper = [auto_mirror[i] and mirror[i] for i in (2*n, 2*n+1)]
+                if lower or upper:
+                    ends = sorted([start[n], stop[n]])
+                    start[n] = first if lower else ends[0]
+                    stop[n]  = last  if upper else ends[1]
         return nf2ff.nf2ff(self.__CSX, name, start, stop, directions=directions, mirror=mirror,
                            frequency=frequency, sub_sampling=sub_sampling,
                            opt_resolution=opt_resolution, over_sampling=over_sampling)

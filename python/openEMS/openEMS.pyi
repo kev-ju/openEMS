@@ -849,7 +849,8 @@ class openEMS:
         name : str, optional
             Name of the recording and of its files, default 'nf2ff'.
         start, stop : sequence of 3 floats, optional
-            Corners of the box in drawing units, around the whole structure.
+            Corners of the box in drawing units, around the whole structure. At a
+            mirrored PEC or PMC boundary the box always ends at the wall.
         directions : sequence of 6 bool, optional
             Record the faces xmin, xmax, ymin, ymax, zmin, zmax, e.g. without the one a
             feed line passes through.

@@ -26,7 +26,7 @@ import numpy as np
 import h5py
 
 from CSXCAD import ContinuousStructure
-from openEMS import _nf2ff
+from openEMS import _nf2ff, openEMS
 from openEMS.nf2ff import nf2ff, nf2ff_results
 from openEMS.physical_constants import C0, Z0
 
@@ -242,7 +242,7 @@ class TestTransform(unittest.TestCase):
             np.testing.assert_allclose(res.Prad[n], P_rad, rtol=0.01)
             np.testing.assert_allclose(res.Dmax[n], 4*np.pi*np.max(U)/P_rad, rtol=0.02)
 
-    def record(self, names, faces, moment, data_id=True):
+    def record(self, names, faces, moment, data_id=True, cylinder=False):
         """ The dumps of the near field on the *faces* (axis, index of the line) of a box, as a simulation writes them """
         lines = [np.linspace(-0.2, 0.8, 11)*self.lam]*3
         for name, (axis, idx) in zip(names, faces):
@@ -250,7 +250,7 @@ class TestTransform(unittest.TestCase):
             r = np.array(np.meshgrid(*face, indexing='ij'))
             EH = [self.near_field(r, [(self.pos, moment)], 2*np.pi*f/C0) for f in self.freq]
             for field, F in zip('EH', zip(*EH)):
-                self.write_dump('nf2ff_{}{}.h5'.format(field, name), face, F, False, False, data_id)
+                self.write_dump('nf2ff_{}{}.h5'.format(field, name), face, F, cylinder, False, data_id)
 
     def calc(self, directions=(1,)*6, theta=(0, 90), phi=(0, 90), **kw):
         box = nf2ff(ContinuousStructure(), 'nf2ff', [0]*3, [1]*3, directions=directions)
@@ -304,6 +304,26 @@ class TestTransform(unittest.TestCase):
         ref = nf2ff_results(os.path.join(self.tmp.name, 'ref.h5'))
         self.assertGreater(ref.Prad[0], 0)
         np.testing.assert_array_equal(upper.E_theta, ref.E_theta)
+
+    def test_mirror_position(self):
+        """ The box is in drawing units, the mirrors at its sides have to be in m, or in rad along alpha """
+        sides = np.array([[-0.03]*3, [0.05]*3])
+        for cylinder in (False, True):
+            csx = ContinuousStructure(CoordSystem=int(cylinder))
+            csx.GetGrid().SetDeltaUnit(1e-3)
+            self.record([''], [(0, -1)], self.moment, cylinder=cylinder)
+            boxes = [nf2ff(csx, 'nf2ff', *sides/[1e-3, 1 if cylinder else 1e-3, 1e-3],
+                           directions=[0, 1, 0, 0, 0, 0], mirror=mirror) for mirror in np.eye(6, dtype=int)]
+            openEMS().SetCSX(csx)       # the simulation is gone afterward, and the structure with it
+            for side, box in enumerate(boxes):
+                nfc = _nf2ff._nf2ff(self.freq, np.deg2rad([0, 60]), np.deg2rad([0, 60]), [0, 0, 0])
+                nfc.SetMirror(self.PEC, side//2, sides[side%2, side//2])
+                nfc.AnalyseFile(*[os.path.join(self.tmp.name, f) for f in ('nf2ff_E.h5', 'nf2ff_H.h5')])
+                nfc.Write2HDF5(os.path.join(self.tmp.name, 'ref.h5'))
+                ref = nf2ff_results(os.path.join(self.tmp.name, 'ref.h5'))
+                with self.subTest(cylinder=cylinder, side=side):
+                    np.testing.assert_allclose(box.CalcNF2FF(self.tmp.name, self.freq, [0, 60], [0, 60]).E_theta,
+                                               ref.E_theta, rtol=1e-3)
 
     def test_box(self):
         lines = [np.linspace(-0.2, 0.8, 41)*self.lam]*3
