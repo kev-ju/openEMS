@@ -75,6 +75,9 @@ public:
 
 	void SetMirror(int type, int dir, float pos);
 
+	//! The outer side of a plane is the one away from this position, by default the phase center
+	void SetBoxMiddle(int dir, float pos) {m_BoxMiddle[dir]=pos;}
+
 	//! \a closedAlpha: the lines of a cylindrical mesh (\a MeshType 1) go once around, the first one is not repeated at the end
 	bool AddPlane(float **lines, unsigned int* numLines, ArrayLib::ArrayNIJK<std::complex<float>> &E_field, ArrayLib::ArrayNIJK<std::complex<float>> &H_field, int MeshType=0, bool closedAlpha=false);
 
@@ -95,6 +98,8 @@ protected:
 	ArrayLib::ArrayIJ<double>* m_P_rad;
 
 	float m_centerCoord[3];
+	float m_BoxMiddle[3];
+	int m_OuterSide[3]; //!< where the outer side of the current plane is, 1 or -1, if it is normal to this axis
 	unsigned int m_numTheta;
 	unsigned int m_numPhi;
 	float* m_theta;

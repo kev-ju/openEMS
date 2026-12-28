@@ -16,7 +16,7 @@ function nf2ff = CalcNF2FF(nf2ff, Sim_Path, freq, theta, phi, varargin)
 %
 % optional parameter:
 % - 'Center': nf2ff phase center, default is [0 0 0]
-%             !! Make sure the center is never outside of your nf2ff box!!
+%             If only one face is recorded, it must be on the inner side of it.
 %             Definition is the correct coordinate system necessary
 %             --> either Cartesian or cylindrical coordinates
 % - 'Mode':   'Mode', 0 -> read only, if data already exist (default)

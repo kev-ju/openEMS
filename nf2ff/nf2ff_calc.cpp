@@ -200,6 +200,7 @@ nf2ff_calc::nf2ff_calc(float freq, vector<float> theta, vector<float> phi, vecto
 	{
 		m_MirrorType[n] = MIRROR_OFF;
 		m_MirrorPos[n]  = 0.0;
+		m_BoxMiddle[n]  = m_centerCoord[n];
 	}
 	m_numThreads = AvailableThreads();
 }
@@ -264,6 +265,7 @@ bool nf2ff_calc::AddMirrorPlane(int n, float **lines, unsigned int* numLines, Ar
 	// mirror in ny direction
 	for (unsigned int i=0;i<numLines[n];++i)
 		lines[n][i] = 2.0*m_MirrorPos[n] - lines[n][i];
+	m_OuterSide[n] = -m_OuterSide[n];
 	if (m_MirrorType[n]==MIRROR_PEC)
 	{
 		H_factor[n]  =-1.0;
@@ -292,6 +294,8 @@ bool nf2ff_calc::AddMirrorPlane(int n, float **lines, unsigned int* numLines, Ar
 bool nf2ff_calc::AddPlane(float **lines, unsigned int* numLines, ArrayLib::ArrayNIJK<std::complex<float>> &E_field, ArrayLib::ArrayNIJK<std::complex<float>> &H_field, int MeshType, bool closedAlpha)
 {
 	m_ClosedAlpha = closedAlpha;
+	for (int n=0;n<3;++n)
+		m_OuterSide[n] = (lines[n][0]>=m_BoxMiddle[n]) ? 1 : -1;
 
 	// the mirrored planes have the same shape, so only this one can fail
 	if (!this->AddSinglePlane(lines, numLines, E_field, H_field, MeshType))
@@ -378,10 +382,7 @@ bool nf2ff_calc::AddSinglePlane(float **lines, unsigned int* numLines, ArrayLib:
 	int nPP = (ny+2)%3;
 
 	float normDir[3]= {0,0,0};
-	if (lines[ny][0]>=m_centerCoord[ny])
-		normDir[ny]=1;
-	else
-		normDir[ny]=-1;
+	normDir[ny] = m_OuterSide[ny];
 	unsigned int pos[3];
 
 	vector<float> edge_length_P  = GetLineWidths(lines[nP],  numLines[nP],  m_ClosedAlpha && (nP==1));

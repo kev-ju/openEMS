@@ -33,6 +33,8 @@ cdef extern from "openEMS/nf2ff.h":
 
         void SetMirror(int _type, int _dir, float pos);
 
+        void SetBox(vector[string] E_Field_files)
+
         bool Write2HDF5(string filename) nogil
 
         void SetVerboseLevel(int level)

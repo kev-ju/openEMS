@@ -178,8 +178,9 @@ class nf2ff:
         radius : float, optional
             Distance in m at which the fields are given, default 1.
         center : sequence of 3 floats, optional
-            Phase center in m (not drawing units), inside the recording box, default
-            the origin. On a cylindrical mesh (r, alpha, z), alpha in radians.
+            Phase center in m (not drawing units), default the origin. If only one face
+            is recorded, it has to be on the inner side of it. On a cylindrical mesh
+            (r, alpha, z), alpha in radians.
         outfile : str, optional
             Result file in `sim_path`, default ``<name>.h5``.
         read_cached : bool, optional
@@ -248,6 +249,7 @@ class nf2ff:
                 nfc.SetMirror(self.mirror[2*ny+1], ny, self.stop[ny])
 
             nfc.SetRadius(radius)
+            nfc.SetBox([fn_e for fn_e, fn_h in files])
 
             for fn_e, fn_h in files:
                 if not nfc.AnalyseFile(fn_e, fn_h):

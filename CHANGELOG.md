@@ -278,6 +278,11 @@ to what a user notices, in a few lines; the details belong in the commit.
 - An option of `Run()` stayed on for later runs in the same Python script: after
   `Run(..., no_simulation=True)` the same object never simulated anything, and
   `legacyHDF5Dumps=True` even applied to all other simulations.
+- The far field was wrong if the phase center, by default the origin, was outside
+  of the recording box or on its lower side, e.g. in a model with positive
+  coordinates only. It can be anywhere now, unless only one face is recorded.
+- The far field with a mirror was wrong if the face of the box towards the mirror
+  was recorded, too, as Octave does by default.
 - Python: `CalcNF2FF()` returned the stored far field also after another
   simulation in the same folder or for another phase center. It is now
   calculated again unless it is the requested one and the recorded fields are

@@ -107,4 +107,8 @@ pass = ts_check('no cross polarization', crosspol <= limit_crosspol, ...
                 'max|E_phi| / max|E_theta| = %.3g (limit %.3g)', ...
                 crosspol, limit_crosspol) && pass;
 
+% the phase center changes only the phase, also outside of the box
+moved = CalcNF2FF( nf2ff, Sim_Path, f_max, theta, phi, 'Mode', 1, 'Center', [1 1 1] );
+pass = ts_check_rel('directivity with another phase center', moved.Dmax, nf2ff.Dmax, 1e-3) && pass;
+
 pass = ts_finish(opt, mfilename, pass, Sim_Path);

@@ -18,6 +18,7 @@
 
 """Tests for the nf2ff result reader in openEMS.nf2ff and for the transform itself."""
 
+import itertools
 import os
 import tempfile
 import unittest
@@ -244,7 +245,7 @@ class TestTransform(unittest.TestCase):
 
     def record(self, names, faces, moment, data_id=True):
         """ The dumps of the near field on the *faces* (axis, index of the line) of a box, as a simulation writes them """
-        lines = [np.linspace(-0.2, 0.8, 11)*self.lam]*3
+        lines = [np.linspace(a, a+1, 11)*self.lam for a in (0.05, -0.5, 0.05)]  # the origin is outside
         for name, (axis, idx) in zip(names, faces):
             face = [l if n!=axis else l[[idx]] for n, l in enumerate(lines)]
             r = np.array(np.meshgrid(*face, indexing='ij'))
@@ -304,6 +305,32 @@ class TestTransform(unittest.TestCase):
         ref = nf2ff_results(os.path.join(self.tmp.name, 'ref.h5'))
         self.assertGreater(ref.Prad[0], 0)
         np.testing.assert_array_equal(upper.E_theta, ref.E_theta)
+        for lines in ([], None):    # a damaged file
+            with h5py.File(os.path.join(self.tmp.name, 'nf2ff_E.h5'), 'a') as h5:
+                del h5['Mesh/x']
+                if lines is not None:
+                    h5['Mesh/x'] = lines
+            with self.assertRaisesRegex(RuntimeError, 'unable to analyse'):
+                self.calc(directions=[0, 0, 0, 0, 0, 1], read_cached=False)
+
+    def test_center_outside(self):
+        """ The phase center can be anywhere, also if faces are missing or do not reach the end of the others """
+        for faces in ([(0, 0), (1, 0), (2, 0)], [(0, -2), (1, -2), (2, -2)], [(2, 0), (2, -1)]):
+            names = ['_{}'.format(n) for n in range(len(faces))]
+            self.record(names, faces, self.moment)
+            nfc = _nf2ff._nf2ff(self.freq, np.deg2rad([0, 90]), np.deg2rad([0, 90]), self.pos)  # inside
+            for name in names:
+                nfc.AnalyseFile(*[os.path.join(self.tmp.name, 'nf2ff_{}{}.h5'.format(field, name)) for field in 'EH'])
+            nfc.Write2HDF5(os.path.join(self.tmp.name, 'ref.h5'))
+            ref = nf2ff_results(os.path.join(self.tmp.name, 'ref.h5'))
+            for center in (*np.eye(3), *-np.eye(3)):
+                with self.subTest(faces=faces, center=center):
+                    res = self.calc([1]*len(names) + [0]*(6-len(names)), center=center)
+                    np.testing.assert_allclose(np.abs(res.E_theta), np.abs(ref.E_theta), rtol=1e-3)
+                    np.testing.assert_allclose(res.Prad, ref.Prad, rtol=1e-3)
+        for idx, z in ((2, 0.3*self.lam), (-1, 1.05*self.lam)): # a single face below the center, and one at it
+            self.record([''], [(2, idx)], self.moment)
+            self.assertGreater(self.calc([0]*5 + [1], center=[0, 0, z]).Prad[0], 0)
 
     def test_box(self):
         lines = [np.linspace(-0.2, 0.8, 41)*self.lam]*3
@@ -321,14 +348,16 @@ class TestTransform(unittest.TestCase):
             self.check([r, np.linspace(-0.5, 2.0, 61), z], ends + [(1, 0), (1, -1)], center, cylinder=True)
 
     def test_mirrors(self):
-        """ One, two and three mirrors: the box is open at a mirror """
+        """ One, two and three mirrors: the box is open at a mirror, or closed in front of it """
         types = (self.PEC, self.PMC, self.PEC)
         pos = np.array([-0.02, 0.01, 0.03])*self.lam
-        for axes in ((0,), (1,), (2,), (0, 1), (1, 2), (0, 2), (0, 1, 2)):
-            with self.subTest(axes=axes):
-                lines = [np.linspace(pos[n]/self.lam if n in axes else -0.2, 0.8, 41)*self.lam for n in range(3)]
-                self.check(lines, [(n, i) for n in range(3) for i in (0, -1) if i or n not in axes],
-                           np.array([0.1, 0.2, 0.15])*self.lam, mirrors=[(types[n], n, pos[n]) for n in axes])
+        for axes, closed in itertools.product(((0,), (1,), (2,), (0, 1), (1, 2), (0, 2), (0, 1, 2)), (False, True)):
+            with self.subTest(axes=axes, closed=closed):
+                wall = pos - 0.3*self.lam*closed
+                start = [pos[n]/self.lam if n in axes and not closed else -0.2 for n in range(3)]
+                lines = [np.linspace(a, 0.8, 41)*self.lam for a in start]
+                self.check(lines, [(n, i) for n in range(3) for i in (0, -1) if i or closed or n not in axes],
+                           np.array([0.1, 0.2, 0.15])*self.lam, mirrors=[(types[n], n, wall[n]) for n in axes])
 
 
 if __name__ == '__main__':

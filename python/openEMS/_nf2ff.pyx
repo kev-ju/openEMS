@@ -58,6 +58,9 @@ cdef class _nf2ff:
         ny = CheckNyDir(ny)
         self.thisptr.SetMirror(mirr_type, ny, pos)
 
+    def SetBox(self, e_files):
+        self.thisptr.SetBox([f.encode('UTF-8') for f in e_files])
+
     def SetRadius(self, radius):
         self.thisptr.SetRadius(radius)
 

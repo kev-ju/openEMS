@@ -52,6 +52,9 @@ public:
 
 	void SetMirror(int type, int dir, float pos);
 
+	//! Find the middle of the box from all its recorded E-field planes, to tell the outer side of each
+	void SetBox(const std::vector<std::string> &E_Field_files);
+
 	double GetTotalRadPower(size_t f_idx) const;
 	double GetMaxDirectivity(size_t f_idx) const;
 

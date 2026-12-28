@@ -25,6 +25,7 @@
 #include <hdf5.h>
 #include <boost/algorithm/string.hpp>
 #include <clocale>
+#include <set>
 #include <vector>
 #include <cmath>
 #include <complex>
@@ -133,6 +134,29 @@ void nf2ff::SetMirror(int type, int dir, float pos)
 		cerr << "Enable mirror of type: "<< type << " in direction: " << dir << " at: " << pos << endl;
 	for (size_t fn=0;fn<m_nf2ff.size();++fn)
 		m_nf2ff.at(fn)->SetMirror(type, dir, pos);
+}
+
+// Find the middle of the box from all its recorded E-field planes, to tell the outer side of each
+void nf2ff::SetBox(const vector<string> &E_Field_files)
+{
+	set<double> positions[3];
+	for (const string &filename : E_Field_files)
+	{
+		double* lines[3];
+		unsigned int numLines[3];
+		int meshType;
+		if (HDF5_File_Reader(filename).ReadMesh(lines, numLines, meshType) == false)
+			continue; // AnalyseFile() reports it
+		for (int n=0;n<3;++n)
+		{
+			positions[n].insert(lines[n], lines[n]+numLines[n]);
+			delete[] lines[n];
+		}
+	}
+	for (int n=0;n<3;++n)
+		if (positions[n].size()>1) // a single plane has no inner side
+			for (nf2ff_calc* calc : m_nf2ff)
+				calc->SetBoxMiddle(n, (*positions[n].begin() + *positions[n].rbegin())/2);
 }
 
 
@@ -268,6 +292,11 @@ bool nf2ff::AnalyseXMLNode(TiXmlElement* ti_nf2ff)
 			l_nf2ff->SetMirror(MIRROR_PMC, dir, pos);
 		ti_Mirror = ti_Mirror->NextSiblingElement("Mirror");
 	}
+
+	vector<string> E_files;
+	for (TiXmlElement* plane = ti_nf2ff->FirstChildElement("Planes"); plane!=NULL; plane = plane->NextSiblingElement("Planes"))
+		E_files.push_back(plane->Attribute("E_Field"));
+	l_nf2ff->SetBox(E_files);
 
 	TiXmlElement* ti_Planes = ti_nf2ff->FirstChildElement("Planes");
 	string E_name;
