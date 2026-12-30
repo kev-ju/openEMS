@@ -390,6 +390,22 @@ void Operator_Ext_LorentzMaterial::ClearEdge(int n, const unsigned int pos[3])
 	}
 }
 
+// The poles as the engine updates them: each is an inductor, a resistor and a capacitor (v_Lor_ADE) in series
+double Operator_Ext_LorentzMaterial::GetEdgeCurrent(int n, const unsigned int pos[3], double phase) const
+{
+	double current = 0;
+	size_t i;
+	for (int o=0; o<m_Order; ++o)
+	{
+		if (!m_volt_ADE_On[o] || !FindNode(o, pos, i))
+			continue;
+		const double v_int = v_int_ADE[o][n][i], v_ext = v_ext_ADE[o][n][i];
+		const double v_Lor = m_volt_Lor_ADE_On[o] ? v_Lor_ADE[o][n][i] : 0;
+		current += v_ext*GetSeriesCurrent(1-v_int, 1+v_int, v_ext*v_Lor/2, phase);
+	}
+	return current;
+}
+
 Engine_Extension* Operator_Ext_LorentzMaterial::CreateEngineExtention()
 {
 	Engine_Ext_LorentzMaterial* eng_ext_lor = new Engine_Ext_LorentzMaterial(this);

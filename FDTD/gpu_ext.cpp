@@ -795,6 +795,10 @@ SubGrid_Coupling_GPU::SubGrid_Coupling_GPU(Engine_GPU* base, Engine_GPU* sub, co
 	}
 	SetWeights(m_Volt, interpol.pos_v_2p, interpol.pos_v_2pp, interpol.w_v_2p, interpol.w_v_2pp);
 	SetWeights(m_Curr, interpol.pos_i_2p, interpol.pos_i_2pp, interpol.w_i_2p, interpol.w_i_2pp);
+	SetWeights(m_SplitCurr, interpol.pos_i_2p, interpol.pos_i_2pp, interpol.w_i_split_2p, interpol.w_i_split_2pp);
+	m_SplitVolt.p2p = Upload(m_Base, std::vector<uint32_t>(interpol.pos_v_split.begin(), interpol.pos_v_split.end()));
+	m_SplitVolt.w2p = Upload(m_Base, interpol.w_v_split[0]);
+	m_SplitVolt.w2pp = Upload(m_Base, interpol.w_v_split[1]);
 }
 
 void SubGrid_Coupling_GPU::SyncVoltages()
@@ -804,6 +808,9 @@ void SubGrid_Coupling_GPU::SyncVoltages()
 	Op_MultiGrid op = MultiGridOp(m_BaseLines, m_SubLines);
 	op.base = m_Base->DeviceField(false);
 	op.sub = m_Sub->DeviceField(false);
+	op.pos_2p = m_SplitVolt.p2p;
+	op.w_2p = m_SplitVolt.w2p;
+	op.w_2pp = m_SplitVolt.w2pp;
 	op.r0 = m_SplitPos-1;
 	op.mode = 0;
 	m_Base->RunPoints(GPU_OP_MULTIGRID, &op, 0, (uint64_t)(m_BaseLines[1]/2)*m_BaseLines[2], false, CM_PointFilter());
@@ -843,7 +850,7 @@ void SubGrid_Coupling_GPU::SetWeights(Weights& w, const std::vector<unsigned int
 
 void SubGrid_Coupling_GPU::Interpolate(bool currents, unsigned int r0, unsigned int count)
 {
-	const Weights& w = currents ? m_Curr : m_Volt;
+	const Weights& w = currents ? ((r0+2==m_SplitPos) ? m_SplitCurr : m_Curr) : m_Volt;
 	Op_MultiGrid op = MultiGridOp(m_BaseLines, m_SubLines);
 	op.base = m_Base->DeviceField(currents);
 	op.sub = m_Sub->DeviceField(currents);

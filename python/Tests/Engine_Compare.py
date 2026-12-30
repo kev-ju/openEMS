@@ -542,6 +542,7 @@ def multigrid(radii, alpha, r1=40, z_bc='PEC'):
     CSX = cylinder_mesh(FDTD, alpha, 0, r1, z_pad=16 if z_bc.startswith('PML') else 0)
     CSX.AddExcitation('inner', exc_type=0, exc_val=[0, 0, 1]).AddBox([4, 0, 0], [4, 0, 30])
     CSX.AddExcitation('outer', exc_type=0, exc_val=[1, 0, 0]).AddBox([26, alpha[3], 12], [32, alpha[3], 12])
+    CSX.AddMetal('wire').AddCurve([[6, 30], [alpha[6]]*2, [20]*2])   # over the split radii
     CSX.AddProbe('et_axis', p_type=2).AddPoint([0, 0, 16])
     CSX.AddProbe('et_inner', p_type=2).AddPoint([6, alpha[len(alpha)//3], 14])
     CSX.AddProbe('ht_inner', p_type=3).AddPoint([8, alpha[len(alpha)//4], 8])

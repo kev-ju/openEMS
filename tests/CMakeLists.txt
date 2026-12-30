@@ -9,6 +9,7 @@ set(TESTS
   test_cell_model
   test_surface_snap
   test_surface_impedance
+  test_multigrid
   test_hdf5_writer
   test_primitive_lookup
 )

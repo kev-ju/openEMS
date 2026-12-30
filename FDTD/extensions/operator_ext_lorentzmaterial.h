@@ -48,6 +48,8 @@ public:
 
 	virtual void ClearEdge(int n, const unsigned int pos[3]);
 
+	virtual double GetEdgeCurrent(int n, const unsigned int pos[3], double phase) const;
+
 protected:
 	//! Copy constructor
 	Operator_Ext_LorentzMaterial(Operator* op, Operator_Ext_LorentzMaterial* op_ext);

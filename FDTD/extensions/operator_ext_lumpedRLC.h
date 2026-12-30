@@ -51,6 +51,9 @@ public:
 		return std::string("Series/Parallel Lumped RLC load");
 	}
 
+	virtual double GetEdgeCurrent(int n, const unsigned int pos[3], double phase) const;
+	virtual void CapacityChanged(int n, const unsigned int pos[3], double factor);
+
 	virtual void ShowStat(std::ostream &ostr) const;
 
 	virtual bool IsLElumpedRLC(const CSPropLumpedElement* const p_prop);

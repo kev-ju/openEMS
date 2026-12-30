@@ -72,6 +72,9 @@ protected:
 	unsigned int m_SplitPos;
 	unsigned int m_BaseLines[3], m_SubLines[3];
 	Weights m_Volt, m_Curr;
+	Weights m_SplitCurr;   //!< the currents beside the split radius
+	//! the voltages for the sub-grid: pos_v_split in p2p, w_v_split in w2p (z) and w2pp (alpha)
+	Weights m_SplitVolt;
 };
 
 //! Points of a device extension sorted along x (stable: points at one x keep their order), and the points a box covers

@@ -234,6 +234,10 @@ to what a user notices, in a few lines; the details belong in the commit.
 - A cylindrical simulation with a multi-grid changed the mesh of the script:
   on a closed mesh a second `Run()` failed, and after a failed setup the next
   one simulated only the inner part.
+- The fields on a cylindrical multi-grid (`MultiGrid`) could grow without limit
+  in a long simulation, on an open alpha range (a wedge) even in an empty model,
+  and at once if the cells are much thinner along alpha than along r. The results
+  of all multi-grid simulations change slightly.
 - `MaxTime` lowered the number of timesteps for good: after a refinement of the
   mesh, the next `Run()` of the same object simulated a shorter time.
 - An option of `Run()` stayed on for later runs in the same Python script: after

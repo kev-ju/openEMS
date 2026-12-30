@@ -21,6 +21,8 @@
 #include "extensions/operator_ext_cylinder.h"
 #include "tools/useful.h"
 #include "CSUseful.h"
+#include <cmath>
+#include <complex>
 #include <cstring>
 #include <stdexcept>
 
@@ -128,6 +130,7 @@ void Operator_CylinderMultiGrid::SetupCSXGrid(CSRectGrid* grid)
 	}
 	if ((m_Split_Pos<4) || (m_Split_Pos>numLines[0]-4))
 		throw std::runtime_error("the multi grid needs at least 4 mesh lines in r on both sides of its radius");
+	m_FirstLine = m_Split_Pos-1;
 }
 
 void Operator_CylinderMultiGrid::SetGeometryCSX(ContinuousStructure* geo)
@@ -306,8 +309,6 @@ int Operator_CylinderMultiGrid::CalcECOperator( DebugFlags debugFlags )
 		retCode = Operator_Cylinder::CalcECOperator( debugFlags );
 	}
 
-	SetupInterpolation();
-
 	//the data storage will only be filled up to m_Split_Pos-1, fill the remaining area here...
 	FillMissingDataStorage();
 	return retCode;
@@ -432,12 +433,6 @@ void Operator_CylinderMultiGrid::SetupInterpolation()
 		m_Interpol.pos_i_2p[1][a_n] = a_n/2;
 		m_Interpol.pos_i_2pp[1][a_n] = a_n/2 + isOdd;
 
-		//setup some special treatments for not closed alpha mesh
-		if ((a_n==1) && !CC_closedAlpha)
-			m_Interpol.pos_i_2p[1][a_n] = 2;
-		if ((a_n==numLines[1]-2) && !CC_closedAlpha)
-			m_Interpol.pos_i_2pp[1][a_n] = a_n/2 - 1;
-
 		if (m_Interpol.pos_i_2p[1][a_n]==m_Interpol.pos_i_2pp[1][a_n])
 			m_Interpol.w_i_2p[1][a_n] = GetDiscDelta(1,a_n,true)/m_InnerOp->GetDiscDelta(1,m_Interpol.pos_i_2p[1][a_n],true);
 		else
@@ -494,10 +489,139 @@ void Operator_CylinderMultiGrid::SetupInterpolation()
 			m_Interpol.w_v_2pp[1][a_n] *= GetDiscDelta(1,a_n,false)/m_InnerOp->GetDiscDelta(1,m_Interpol.pos_v_2pp[1][a_n],false);
 		}
 	}
+
+	// the alpha currents were interpolated to 0 on the side walls: beside a magnetic one they are those of
+	// the next line
+	if (!CC_closedAlpha)
+	{
+		const unsigned int last = numLines[1]-2;
+		if (m_BC[2]==1)
+			m_Interpol.w_i_2pp[1][1] = GetDiscDelta(1,1,true)/m_InnerOp->GetDiscDelta(1,1,true);
+		if (m_BC[3]==1)
+			m_Interpol.w_i_2p[1][last] = GetDiscDelta(1,last,true)/m_InnerOp->GetDiscDelta(1,last/2,true);
+	}
+
+	SetupSplitCurrents();
+
+	// the voltages on the split radius for the sub-grid line h, from the lines 2h-1 to 2h+2 of this grid,
+	// with the weights that these lines take the currents of line h with: the z voltages those of the alpha
+	// currents and vice versa
+	const unsigned int numCells = numLines[1]-1-CC_closedAlpha, numSplit = 2*numLines[1];
+	m_Interpol.pos_v_split.assign(numSplit, 0);
+	m_Interpol.w_v_split[0].assign(numSplit, 0);
+	m_Interpol.w_v_split[1].assign(numSplit, 0);
+	for (unsigned int k=0; k<numSplit; ++k)
+	{
+		// before the first line comes the last one but one; on an open mesh the first line gets nothing
+		// from there
+		const unsigned int line = k%4, a_n = (k/4*2 + line + numCells - 1) % numCells;
+		const bool isInner = (line==1) || (line==2);
+		m_Interpol.pos_v_split[k] = a_n;
+		for (int n=0; n<2; ++n)
+			m_Interpol.w_v_split[n][k] = isInner ? m_Interpol.w_i_split_2p[1-n][a_n]
+			                                     : m_Interpol.w_i_split_2pp[1-n][a_n];
+	}
+}
+
+// The weights of the currents beside the split radius. Every second line of this grid is one of the sub-grid
+// as well, and the lines beside it get a share of its currents. That would tear a conductor on this line, so
+// a line beside it gets no share, unless it is a part of the conductor. Without a conductor the weights are
+// those of anywhere else.
+void Operator_CylinderMultiGrid::SetupSplitCurrents()
+{
+	std::vector<float>* w_2p = m_Interpol.w_i_split_2p;
+	std::vector<float>* w_2pp = m_Interpol.w_i_split_2pp;
+	for (int n=0; n<2; ++n)
+	{
+		w_2p[n] = m_Interpol.w_i_2p[n];
+		w_2pp[n] = m_Interpol.w_i_2pp[n];
+	}
+	const unsigned int numCells = numLines[1]-1-CC_closedAlpha;
+	for (unsigned int cell=0; cell<numCells; ++cell)
+	{
+		// each cell lies between a line of both grids and one beside it; after the last cell comes the
+		// first line again, on an open mesh both are side walls
+		const bool isOdd = cell%2;
+		const unsigned int line = (cell+isOdd)%numCells, beside = cell+!isOdd;
+		const bool isWall = !CC_closedAlpha && (line==0);
+		if (!isWall && !IsConductorEdge(line, cell))
+			continue;
+		float& share = isOdd ? w_2pp[1][beside] : w_2p[1][beside];
+		w_2p[1][line] += share;
+		share = 0;
+		w_2p[0][cell] = 1;
+		w_2pp[0][cell] = 0;
+	}
+	// after the last cell a closed mesh has the first line again, an open one no currents
+	for (int n=0; n<2; ++n)
+	{
+		w_2p[n][numCells] = w_2p[n][0];
+		w_2pp[n][numCells] = w_2pp[n][0];
+	}
+
+	SetupSplitCapacity();
+}
+
+// The alpha currents of the sub-grid flow into the inner half of the cells of the z edges on the split
+// radius. The line of a conductor gets more of them than its share, as if this half were wider: the
+// capacity has to fit, or the fields could oscillate too fast for the timestep. A line that gets less
+// is stable with its own capacity.
+void Operator_CylinderMultiGrid::SetupSplitCapacity()
+{
+	const unsigned int r = m_Split_Pos-1;
+	auto square = [this](unsigned int pos, bool dual) {return pow(GetDiscLine(0, pos, dual), 2);};
+	const double innerPart = (square(r, false)-square(r-1, true))/(square(r, true)-square(r-1, true));
+	for (unsigned int a=0; a<numLines[1]-1; a+=2)   // the lines of both grids up to the last cell
+	{
+		const double width = m_Interpol.w_i_split_2p[1][a]*m_InnerOp->GetDiscDelta(1, a/2, true);
+		const double widthFactor = 1 + innerPart*(width/GetDiscDelta(1, a, true)-1);
+		for (unsigned int z=0; z<numLines[2]; ++z)
+		{
+			unsigned int pos[3] = {r, a, z};
+			const double vv = GetVV(2, pos), vi = GetVI(2, pos);
+			if (vi==0)   // metal
+				continue;
+			// the edge of a lumped element has at least the capacity of its cell, see SetLumpedEdge()
+			const double factor = IsLumpedEdge(2, pos) ?
+				widthFactor*m_LumpedEdges.at(3*GetECIndex(pos)+2)/GetEC(EC_CAP, 2, pos) : widthFactor;
+			if (factor<=1)
+				continue;
+			const double added = (factor-1)*(1+vv)/2;   // only the capacity, not the losses
+			SetVV(2, r, a, z, (vv+added)/(1+added));
+			SetVI(2, r, a, z, vi/(1+added));
+			for (Operator_Extension* extension : m_Op_exts)
+				extension->CapacityChanged(2, pos, factor);
+		}
+	}
+}
+
+// Does a conductor run in r-direction on this line of both grids, up to the split radius, but not on along
+// the alpha cell beside it? It has to carry more than five times the current of the material in the cell, that
+// of the permittivity included. A share would do more harm than good from about there on.
+bool Operator_CylinderMultiGrid::IsConductorEdge(unsigned int line, unsigned int cell) const
+{
+	// a torn conductor is worst at low frequencies: compare at a tenth of the highest one, that of the timestep
+	// if the excitation does not tell; what resonates in between counts as near its resonance
+	const double phase = (m_MaxFreq>0) ? PI*dT*m_MaxFreq/10 : PI/20;
+	// the current density in the material of an edge for the same field: |kappa + j*omega*eps|, and
+	// those of poles and lumped elements
+	auto current = [phase](const Operator* op, int n, unsigned int r, unsigned int a, unsigned int z) -> double {
+		const unsigned int pos[3] = {r, a, z};
+		const double vv = op->GetVV(n, r, a, z), vi = op->GetVI(n, r, a, z);   // vi is 0 in metal
+		double sum = std::abs(std::complex<double>(1-vv, phase*(1+vv)));
+		for (size_t e=0; e<op->GetNumberOfExtentions(); ++e)
+			sum += op->GetExtension(e)->GetEdgeCurrent(n, pos, phase);
+		return sum/vi * op->GetEdgeLength(n, pos)/op->GetEdgeArea(n, pos);
+	};
+	for (unsigned int z=0; z<numLines[2]; ++z)
+		if (current(m_InnerOp, 0, m_Split_Pos-2, line/2, z) > 5*current(this, 1, m_Split_Pos-1, cell, z))
+			return true;
+	return false;
 }
 
 void Operator_CylinderMultiGrid::SetExcitationSignal(Excitation* exc)
 {
+	m_MaxFreq = exc->GetMaxFreq();   // CalcECOperator() resets it
 	m_InnerOp->SetExcitationSignal(exc);
 	Operator_Cylinder::SetExcitationSignal(exc);
 }
@@ -521,6 +645,17 @@ void Operator_CylinderMultiGrid::SetBoundaryCondition(int* BCs)
 	Operator_Cylinder::SetBoundaryCondition(BCs);
 	int oldBC = BCs[1];
 	BCs[1] = 0; //always PEC in +r-direction
+	// a magnetic wall stands half a cell inside the mesh, in the sub-grid half of a wider cell: move the
+	// side lines of the sub-grid outwards, so that its walls are at the same angles as those of this grid
+	if (!CC_closedAlpha)
+	{
+		double* innerAlpha = m_InnerOp->discLines[1];
+		const unsigned int last = numLines[1]-1, lastInner = m_InnerOp->numLines[1]-1;
+		if (BCs[2]==1)
+			innerAlpha[0] = discLines[1][0] + discLines[1][1] - innerAlpha[1];
+		if (BCs[3]==1)
+			innerAlpha[lastInner] = discLines[1][last] + discLines[1][last-1] - innerAlpha[lastInner-1];
+	}
 	m_InnerOp->SetBoundaryCondition(BCs);
 	BCs[1] = oldBC;
 }

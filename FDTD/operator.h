@@ -254,7 +254,7 @@ public:
 	void ParallelFor(size_t count, const std::function<void(unsigned int thread, size_t begin, size_t end)>& fn) const;
 	//! The index of the node \a pos in the EC arrays (the layout of MainOp), without changing the position of MainOp
 	size_t GetECIndex(const unsigned int pos[3]) const {return pos[2] + (size_t)numLines[2]*(pos[1] + (size_t)numLines[1]*pos[0]);}
-	//! \a pos shifted by \a step along \a a into \a q, clamped to the mesh (-1 -> 0, numLines -> numLines-1, as AdrOp::SetReflection2Cell() for steps of 1); inline in operator.cpp, for its use only
+	//! \a pos shifted by \a step along \a a into \a q, clamped to the mesh (-1 -> 0, along x m_FirstLine, numLines -> numLines-1, as AdrOp::SetReflection2Cell() for steps of 1); inline in operator.cpp, for its use only
 	void GetShiftedPos(const unsigned int pos[3], int a, int step, unsigned int q[3]) const;
 
 	//! The circuit values of an edge: capacitance, conductance (main mesh), inductance, resistance (dual mesh)
@@ -310,6 +310,8 @@ protected:
 	void Delete();
 	virtual void Reset();
 	virtual void InitOperator();
+	//! Called by CalcECOperator() after the extensions are built, the last time the coefficients can be changed
+	virtual void FinishCoefficients() {}
 	virtual void InitDataStorage();
 
 	virtual void SetupCSXGrid(CSRectGrid* grid);
@@ -352,6 +354,8 @@ protected:
 
 	//Calc timestep only internal use
 	int m_TimeStepVar;
+	//! For the timestep the border of the mesh in x: a multi-grid has no circuit values below it
+	unsigned int m_FirstLine = 0;
 	double m_TimeStepFactor;
 	virtual double CalcTimestep();
 	double opt_dT;

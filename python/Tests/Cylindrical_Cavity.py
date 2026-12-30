@@ -21,6 +21,7 @@
      and the fields do not depend on the alpha line where the mesh starts
    on the first metal wall in z and in alpha (of a wedge), rot(H) is the H-field next to it
      divided by the width of the first cell
+   the field in a wedge with a multi-grid does not grow in a long run
 
  Tested with
   - python 3.13
@@ -139,11 +140,13 @@ for mode in f_plain:
         f'FAIL: {mode} differs by {diff*100:.2f} % between plain and multi-grid mesh, expected < 0.5 %'
 
 
-def graded_fields(source, first=0, n_alpha=12, dump_types=(0, 1)):
+def graded_fields(source, first=0, n_alpha=12, dump_types=(0, 1), multi_grid=None, steps=200):
     """ raw fields on a mesh graded in alpha with n_alpha cells (12: full circle), that starts at the
         line with the index first of the full circle; source at r=4: (start, stop, direction) """
     Sim_Path = os.path.join(tempfile.gettempdir(), 'CylCavity_graded')
-    FDTD = openEMS(CoordSystem=1, NrTS=200, EndCriteria=0)
+    FDTD = openEMS(CoordSystem=1, NrTS=steps, EndCriteria=0)
+    if multi_grid is not None:
+        FDTD.SetMultiGrid(multi_grid)
     FDTD.SetTimeStep(3e-13)   # the automatic one depends on the first alpha line
     FDTD.SetGaussExcite(10e9, 8e9)
     FDTD.SetBoundaryCond(['PEC'] * 4 + ['PML_4'] * 2)
@@ -185,6 +188,11 @@ H, rot_H = graded_fields(point, n_alpha=9, dump_types=(1, 3))
 width = (np.arange(10) + 0.5)*unit * np.pi/12
 assert np.allclose(rot_H[0, :, 0]*width[:, None], H[2, :, 0], rtol=1e-4, atol=0), \
     'FAIL [graded]: rot(H) on the first alpha line of a wedge'
+plain, multigrid = (np.max(np.abs(graded_fields(point, n_alpha=10, multi_grid=multi_grid, steps=20000)[0]))
+                    for multi_grid in (None, [4.5]))
+print(f'  wedge after 20000 timesteps: largest E-field {multigrid:.2f} V/m with a multi-grid, '
+      f'{plain:.2f} V/m without')
+assert multigrid < 2*plain, 'FAIL [graded]: the field in a wedge with a multi-grid grows'
 print('PASS [graded]')
 
 print('PASS')

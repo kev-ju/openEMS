@@ -246,8 +246,8 @@ struct Op_Cylinder
 };
 
 //! The coupling of a cylindrical multi-grid level and its sub-grid (SubGrid_Coupling_Basic); mode 0: the base grid voltages at the
-//! r line \a r0 to the sub-grid, per (h, z) (every other base alpha line); 1: the sub-grid field interpolated to the base grid at the
-//! r lines from \a r0, per (dr, alpha, z)
+//! r line \a r0 to the sub-grid, per (h, z), with pos_v_split in pos_2p, w_v_split in w_2p (z) and w_2pp (alpha); 1: the sub-grid
+//! field interpolated to the base grid at the r lines from \a r0, per (dr, alpha, z)
 struct Op_MultiGrid
 {
 	CM_GLOBAL float* base;
@@ -268,10 +268,16 @@ struct Op_MultiGrid
 		const uint64_t z = i%nb[2];
 		if (mode==0)
 		{
-			const uint64_t h = i/nb[2], a = 2*h;
+			const uint64_t h = i/nb[2];
 			sub[S(0, r0, h, z)] = 0;
-			sub[S(2, r0, h, z)] = base[B(2, r0, a, z)];
-			sub[S(1, r0, h, z)] = base[B(1, r0, a, z)] + base[B(1, r0, a+1, z)];
+			float volt_z = 0, volt_a = 0;
+			for (uint64_t k=4*h; k<4*h+4; ++k)
+			{
+				volt_z += w_2p[k]*base[B(2, r0, pos_2p[k], z)];
+				volt_a += w_2pp[k]*base[B(1, r0, pos_2p[k], z)];
+			}
+			sub[S(2, r0, h, z)] = volt_z;
+			sub[S(1, r0, h, z)] = volt_a;
 			return;
 		}
 		const uint64_t a = (i/nb[2])%nb[1], r = r0 + i/((uint64_t)nb[1]*nb[2]);

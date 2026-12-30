@@ -87,8 +87,14 @@ void SubGrid_Coupling_Basic::SyncVoltages(const ArrayLib::ArrayNIJK<FDTD_FLOAT>&
 		for (unsigned int z=0; z<numLines[2]; ++z)
 		{
 			sub(0, r, h, z) = 0;
-			sub(2, r, h, z) = base(2, r, a, z);
-			sub(1, r, h, z) = base(1, r, a, z) + base(1, r, a+1, z);
+			FDTD_FLOAT volt_z = 0, volt_a = 0;
+			for (unsigned int k=4*h; k<4*h+4; ++k)
+			{
+				volt_z += ip.w_v_split[0][k]*base(2, r, ip.pos_v_split[k], z);
+				volt_a += ip.w_v_split[1][k]*base(1, r, ip.pos_v_split[k], z);
+			}
+			sub(2, r, h, z) = volt_z;
+			sub(1, r, h, z) = volt_a;
 		}
 	}
 }
@@ -98,8 +104,9 @@ void SubGrid_Coupling_Basic::Interpolate(ArrayLib::ArrayNIJK<FDTD_FLOAT>& base, 
 {
 	const std::vector<unsigned int>* pos_2p  = currents ? ip.pos_i_2p  : ip.pos_v_2p;
 	const std::vector<unsigned int>* pos_2pp = currents ? ip.pos_i_2pp : ip.pos_v_2pp;
-	const std::vector<float>* w_2p  = currents ? ip.w_i_2p  : ip.w_v_2p;
-	const std::vector<float>* w_2pp = currents ? ip.w_i_2pp : ip.w_v_2pp;
+	const bool split = r+2==ip.split_pos;   // the currents the base grid runs on
+	const std::vector<float>* w_2p  = currents ? (split ? ip.w_i_split_2p  : ip.w_i_2p)  : ip.w_v_2p;
+	const std::vector<float>* w_2pp = currents ? (split ? ip.w_i_split_2pp : ip.w_i_2pp) : ip.w_v_2pp;
 	for (unsigned int a=0; a<numLines[1]; ++a)
 	{
 		for (unsigned int z=0; z<numLines[2]; ++z)
@@ -125,9 +132,10 @@ SubGrid_Coupling_SSE::SubGrid_Coupling_SSE(Engine_sse* base, Engine_sse* sub, co
 	m_numVectors = base->GetNumberOfVectors();
 
 	// the weights in all four lanes, for the f4vector fields
-	const std::vector<float>* w[4] = {m_Interpol.w_v_2p, m_Interpol.w_v_2pp, m_Interpol.w_i_2p, m_Interpol.w_i_2pp};
-	f4weights* f4w[4] = {m_w_v_2p, m_w_v_2pp, m_w_i_2p, m_w_i_2pp};
-	for (int k=0; k<4; ++k)
+	const std::vector<float>* w[7] = {m_Interpol.w_v_2p, m_Interpol.w_v_2pp, m_Interpol.w_i_2p, m_Interpol.w_i_2pp,
+	                                  m_Interpol.w_v_split, m_Interpol.w_i_split_2p, m_Interpol.w_i_split_2pp};
+	f4weights* f4w[7] = {m_w_v_2p, m_w_v_2pp, m_w_i_2p, m_w_i_2pp, m_w_v_split, m_w_i_split_2p, m_w_i_split_2pp};
+	for (int k=0; k<7; ++k)
 		for (int n=0; n<2; ++n)
 		{
 			f4w[k][n].resize(w[k][n].size());
@@ -160,12 +168,15 @@ void SubGrid_Coupling_SSE::SyncVoltages()
 			//r - direczion
 			innerEng_f4_volt(0, pos[0], pos1_half, pos[2]).v = v_null.v;
 
-			//z - direction
-			innerEng_f4_volt(2, pos[0], pos1_half, pos[2]).v = mgEng_f4_volt(2, pos[0], pos[1], pos[2]).v;
-
-			//alpha - direction
-			innerEng_f4_volt(1, pos[0], pos1_half, pos[2]).v  = mgEng_f4_volt(1, pos[0], pos[1]  , pos[2]).v;
-			innerEng_f4_volt(1, pos[0], pos1_half, pos[2]).v += mgEng_f4_volt(1, pos[0], pos[1]+1, pos[2]).v;
+			//z and alpha direction
+			f4vector volt_z = v_null, volt_a = v_null;
+			for (unsigned int k=4*pos1_half; k<4*pos1_half+4; ++k)
+			{
+				volt_z.v += m_w_v_split[0][k].v * mgEng_f4_volt(2, pos[0], m_Interpol.pos_v_split[k], pos[2]).v;
+				volt_a.v += m_w_v_split[1][k].v * mgEng_f4_volt(1, pos[0], m_Interpol.pos_v_split[k], pos[2]).v;
+			}
+			innerEng_f4_volt(2, pos[0], pos1_half, pos[2]).v = volt_z.v;
+			innerEng_f4_volt(1, pos[0], pos1_half, pos[2]).v = volt_a.v;
 		}
 	}
 }
@@ -216,6 +227,9 @@ void SubGrid_Coupling_SSE::InterpolCurrChild2Base(unsigned int rPos)
 	//interpolate voltages from child engine to the base engine...
 	ArrayLib::ArrayNIJK<f4vector>& f4_curr = *m_Base->f4_curr_ptr;
 	ArrayLib::ArrayNIJK<f4vector>& innerEngine_f4_curr = *m_Sub->f4_curr_ptr;
+	const bool split = rPos+2==m_Interpol.split_pos;   // the currents the base grid runs on
+	const f4weights* w_2p = split ? m_w_i_split_2p : m_w_i_2p;
+	const f4weights* w_2pp = split ? m_w_i_split_2pp : m_w_i_2pp;
 
 	unsigned int pos[3];
 	pos[0] = rPos;
@@ -224,16 +238,16 @@ void SubGrid_Coupling_SSE::InterpolCurrChild2Base(unsigned int rPos)
 		for (pos[2]=0; pos[2]<m_numVectors; ++pos[2])
 		{
 			//r - direction
-			f4_curr(0, pos[0], pos[1], pos[2]).v  = m_w_i_2p[0][pos[1]].v * innerEngine_f4_curr(0, pos[0], m_Interpol.pos_i_2p[0][pos[1]], pos[2]).v
-													+ m_w_i_2pp[0][pos[1]].v * innerEngine_f4_curr(0, pos[0], m_Interpol.pos_i_2pp[0][pos[1]], pos[2]).v;
+			f4_curr(0, pos[0], pos[1], pos[2]).v  = w_2p[0][pos[1]].v * innerEngine_f4_curr(0, pos[0], m_Interpol.pos_i_2p[0][pos[1]], pos[2]).v
+													+ w_2pp[0][pos[1]].v * innerEngine_f4_curr(0, pos[0], m_Interpol.pos_i_2pp[0][pos[1]], pos[2]).v;
 
 			//z - direction
-			f4_curr(2, pos[0], pos[1], pos[2]).v  = m_w_i_2p[0][pos[1]].v * innerEngine_f4_curr(2, pos[0], m_Interpol.pos_i_2p[0][pos[1]], pos[2]).v
-													+ m_w_i_2pp[0][pos[1]].v * innerEngine_f4_curr(2, pos[0], m_Interpol.pos_i_2pp[0][pos[1]], pos[2]).v;
+			f4_curr(2, pos[0], pos[1], pos[2]).v  = w_2p[0][pos[1]].v * innerEngine_f4_curr(2, pos[0], m_Interpol.pos_i_2p[0][pos[1]], pos[2]).v
+													+ w_2pp[0][pos[1]].v * innerEngine_f4_curr(2, pos[0], m_Interpol.pos_i_2pp[0][pos[1]], pos[2]).v;
 
 			//alpha - direction
-			f4_curr(1, pos[0], pos[1], pos[2]).v  = m_w_i_2p[1][pos[1]].v * innerEngine_f4_curr(1, pos[0], m_Interpol.pos_i_2p[1][pos[1]], pos[2]).v
-													+ m_w_i_2pp[1][pos[1]].v * innerEngine_f4_curr(1, pos[0], m_Interpol.pos_i_2pp[1][pos[1]], pos[2]).v;
+			f4_curr(1, pos[0], pos[1], pos[2]).v  = w_2p[1][pos[1]].v * innerEngine_f4_curr(1, pos[0], m_Interpol.pos_i_2p[1][pos[1]], pos[2]).v
+													+ w_2pp[1][pos[1]].v * innerEngine_f4_curr(1, pos[0], m_Interpol.pos_i_2pp[1][pos[1]], pos[2]).v;
 		}
 	}
 }

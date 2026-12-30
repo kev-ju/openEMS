@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <complex>
 #include <utility>
 #include "operator_ext_debyematerial.h"
 #include "engine_ext_debyematerial.h"
@@ -300,6 +301,21 @@ void Operator_Ext_DebyeMaterial::ClearEdge(int n, const unsigned int pos[3])
 	v_share_ADE[n][i] = 0;
 	for (int o=0; o<m_PoleCount; ++o)
 		v_relax_ADE[o][n][i] = v_drive_ADE[o][n][i] = 0;
+}
+
+// The poles as the engine updates them: each is a capacitor and a resistor in series
+double Operator_Ext_DebyeMaterial::GetEdgeCurrent(int n, const unsigned int pos[3], double phase) const
+{
+	double current = 0;
+	size_t i;
+	if (!FindNode(0, pos, i))
+		return current;
+	for (int o=0; o<m_PoleCount; ++o)
+	{
+		const double relax = v_relax_ADE[o][n][i], drive = v_drive_ADE[o][n][i];
+		current += 4*phase*drive/std::abs(std::complex<double>(1-relax, phase*(1+relax)));
+	}
+	return current;
 }
 
 Engine_Extension* Operator_Ext_DebyeMaterial::CreateEngineExtention()

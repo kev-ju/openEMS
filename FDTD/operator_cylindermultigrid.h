@@ -99,7 +99,12 @@ protected:
 
 	MultiGridInterpolation m_Interpol;   //!< sub-grid to base interpolation, see SetupInterpolation()
 
+	virtual void FinishCoefficients() {SetupInterpolation();}
 	void SetupInterpolation();
+	void SetupSplitCurrents();
+	void SetupSplitCapacity();
+	bool IsConductorEdge(unsigned int line, unsigned int cell) const;
+	double m_MaxFreq = 0;   //!< the highest frequency of the excitation signal, 0: unknown
 
 	virtual void CalcStartStopLines(unsigned int &numThreads, std::vector<unsigned int> &start, std::vector<unsigned int> &stop) const;
 };

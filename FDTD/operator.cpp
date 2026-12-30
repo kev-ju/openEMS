@@ -1288,6 +1288,7 @@ int Operator::CalcECOperator( DebugFlags debugFlags )
 		else
 			++it;
 	}
+	FinishCoefficients();
 
 	if (debugFlags & debugMaterial)
 		DumpMaterial2File( "material_dump" );
@@ -2395,7 +2396,7 @@ inline void Operator::GetShiftedPos(const unsigned int pos[3], int a, int step, 
 {
 	q[0] = pos[0]; q[1] = pos[1]; q[2] = pos[2];
 	const int p = (int)pos[a] + step;
-	q[a] = (unsigned int)(std::min)((std::max)(p, 0), (int)numLines[a]-1);
+	q[a] = (unsigned int)(std::min)((std::max)(p, (a==0) ? (int)m_FirstLine : 0), (int)numLines[a]-1);
 }
 
 ////Berechnung nach Andreas Rennings Dissertation 2008, Seite 66, Formel 4.52

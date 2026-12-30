@@ -400,6 +400,45 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 	return true;
 }
 
+// k/b0 from the share of an element in series, see the coefficients in the header
+static double GetShareRatio(double share)
+{
+	return (share<0) ? -(1+share)/share : share/(1-share);
+}
+
+// The elements as the engine updates them: a parallel inductor, or R, L and C in series
+double Operator_Ext_LumpedRLC::GetEdgeCurrent(int n, const unsigned int pos[3], double phase) const
+{
+	double current = 0;
+	for (size_t i=0; i<RLC_count; ++i)
+	{
+		if ((v_RLC_dir[i]!=n) || (v_RLC_pos[0][i]!=pos[0]) || (v_RLC_pos[1][i]!=pos[1]) || (v_RLC_pos[2][i]!=pos[2]))
+			continue;
+		current += v_RLC_i2v[i]*v_RLC_ilv[i]/(2*phase);
+		// k/b0 and the impedance over b0
+		const double uq = v_RLC_uq[i], xq = v_RLC_xq[i];
+		current += 2*GetShareRatio(v_RLC_share[i])*GetSeriesCurrent(xq-uq, 1-xq, uq, phase);
+	}
+	return current;
+}
+
+// The elements keep their R, L and C: the coefficients of BuildExtension() with the new capacity
+void Operator_Ext_LumpedRLC::CapacityChanged(int n, const unsigned int pos[3], double factor)
+{
+	for (size_t i=0; i<RLC_count; ++i)
+	{
+		if ((v_RLC_dir[i]!=n) || (v_RLC_pos[0][i]!=pos[0]) || (v_RLC_pos[1][i]!=pos[1]) || (v_RLC_pos[2][i]!=pos[2]))
+			continue;
+		if (v_RLC_i2v[i]!=0)   // parallel
+			v_RLC_i2v[i] = m_Op->GetVI(n, pos[0], pos[1], pos[2]);
+		else
+		{
+			const double ratio = GetShareRatio(v_RLC_share[i])/factor;
+			v_RLC_share[i] = ((ratio>1) ? -1 : ratio)/(1+ratio);
+		}
+	}
+}
+
 Engine_Extension* Operator_Ext_LumpedRLC::CreateEngineExtention()
 {
 	Engine_Ext_LumpedRLC* eng_ext_RLC = new Engine_Ext_LumpedRLC(this);

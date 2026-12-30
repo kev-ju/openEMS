@@ -61,6 +61,29 @@ public:
 	//! The cylindrical multi grid operator will check whether the extension is save to use. Default is false. Derive this method to override.
 	virtual bool IsCylindricalMultiGridSave(bool child) const {UNUSED(child); return false;}
 
+	//! After BuildExtension(): the currents of this extension through an edge, which are not in the VV and VI of it
+	/*!
+		For a voltage of 1 V at the frequency phase/(PI*timestep), and times the VI of the edge. What
+		resonates at up to ten times this frequency has the current near its resonance, over the ratio of
+		the two frequencies. The sum of the magnitudes, as currents at different frequencies do not cancel.
+		Every extension with a material or an element of its own has to override it.
+	*/
+	virtual double GetEdgeCurrent(int n, const unsigned int pos[3], double phase) const
+	{
+		UNUSED(n); UNUSED(pos); UNUSED(phase);
+		return 0;
+	}
+
+	//! After BuildExtension(): the edge has \a factor times the capacity from now on
+	/*!
+		The poles of a material are that much stronger, too, with the coefficients they have. A lumped
+		element has to override it to keep its values.
+	*/
+	virtual void CapacityChanged(int n, const unsigned int pos[3], double factor)
+	{
+		UNUSED(n); UNUSED(pos); UNUSED(factor);
+	}
+
 	virtual std::string GetExtensionName() const
 	{
 		return std::string("Abstract Operator Extension Base Class");
@@ -78,6 +101,9 @@ protected:
 	Operator_Extension(Operator* op);
 	//! Copy constructor
 	Operator_Extension(Operator* op, Operator_Extension* op_ext);
+
+	//! For GetEdgeCurrent(): the current of a resistance, an inductance and a capacitance 1/\a invC in series
+	static double GetSeriesCurrent(double R, double L, double invC, double phase);
 
 	bool m_Active;
 

@@ -94,7 +94,8 @@ protected:
 	Engine_sse* m_Sub;
 	MultiGridInterpolation m_Interpol;   //!< the positions; the weights in all four lanes below
 	typedef std::vector<f4vector, aligned_allocator<f4vector> > f4weights;
-	f4weights m_w_v_2p[2], m_w_v_2pp[2], m_w_i_2p[2], m_w_i_2pp[2];
+	f4weights m_w_v_2p[2], m_w_v_2pp[2], m_w_i_2p[2], m_w_i_2pp[2], m_w_v_split[2];
+	f4weights m_w_i_split_2p[2], m_w_i_split_2pp[2];
 	unsigned int m_numLines[3];
 	unsigned int m_numVectors;
 };
