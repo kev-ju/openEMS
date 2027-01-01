@@ -92,22 +92,17 @@ void Engine_ThreadPool_Worker::Run() noexcept
 			}
 			else
 			{
-				// a flat step at the count the hooks read
 				if (m_threadID == 0)
-				{
-					m_pool->m_Eng->numTS = ts;
 					++m_pool->m_TS_flat;
-				}
-				m_pool->m_IterateBarrier->wait();
 				m_pool->VoltageHalfStep(0, m_threadID);
 				m_pool->CurrentHalfStep(0, m_threadID);
 			}
 			ts += std::max(k, 1u);
 			left -= std::max(k, 1u);
+			if (m_threadID == 0)
+				m_pool->m_Eng->numTS = ts;   // the hooks of a flat step read it
 			m_pool->m_IterateBarrier->wait();
 		}
-		if (m_threadID == 0)
-			m_pool->m_Eng->numTS = ts;
 		flat = 0;
 	}
 	else if (m_threadID == 0)
