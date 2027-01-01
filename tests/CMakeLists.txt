@@ -6,6 +6,7 @@
 set(TESTS
   test_arraylib
   test_engine_plan
+  test_engine_threadpool
   test_cell_model
   test_surface_snap
   test_surface_impedance

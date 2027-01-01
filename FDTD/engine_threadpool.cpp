@@ -39,7 +39,10 @@ class Engine_ThreadPool_Worker
 {
 public:
 	Engine_ThreadPool_Worker(Engine_ThreadPool* pool, unsigned int threadID) : m_pool(pool), m_threadID(threadID) {}
+	//! the loop of a thread of its own: Run() for every IterateTS()
 	void operator()();
+	//! the share of this thread of the timesteps of one IterateTS()
+	void Run() noexcept;
 
 protected:
 	Engine_ThreadPool* m_pool;
@@ -51,78 +54,78 @@ void Engine_ThreadPool_Worker::operator()()
 	// speed up the calculation of denormal floating point values (flush-to-zero)
 	Denormal::Disable();
 
-	const size_t numGrids = m_pool->m_Grids.size();
-	while (!m_pool->m_stopThreads)
+	while (true)
 	{
-		// wait for start
-		m_pool->m_startBarrier->wait();
-
-		if (m_pool->m_stopThreads)
+		m_pool->m_IterateBarrier->wait();   // for the next IterateTS() or StopThreads()
+		if (m_pool->m_iterTS==0)
 			return;
+		Run();
+	}
+}
 
-		unsigned int flat = m_pool->m_iterTS;
-		if (m_pool->m_Blocked)
+void Engine_ThreadPool_Worker::Run() noexcept
+{
+	const size_t numGrids = m_pool->m_Grids.size();
+	unsigned int flat = m_pool->m_iterTS;
+	if (m_pool->m_Blocked)
+	{
+		// blocks as long as the timesteps left and the extensions allow (Engine_Extension::NeedsFlatStep()),
+		// the rest as single flat steps; every thread finds the same lengths
+		unsigned int ts = m_pool->m_Eng->numTS;
+		unsigned int left = m_pool->m_iterTS;
+		while (left>0)
 		{
-			// blocks as long as the timesteps left and the extensions allow (Engine_Extension::NeedsFlatStep()),
-			// the rest as single flat steps; every thread finds the same lengths
-			unsigned int ts = m_pool->m_Eng->numTS;
-			unsigned int left = m_pool->m_iterTS;
-			while (left>0)
+			const unsigned int k = m_pool->BlockLength(ts, left);
+			if (k>=2)
 			{
-				const unsigned int k = m_pool->BlockLength(ts, left);
-				if (k>=2)
+				const std::vector<Engine_BlockedPlan>& plans = m_pool->BlockedPlans();
+				const Engine_BlockedPlan& plan = plans[plans.front().k - k];
+				for (const auto& phase : plan.phases)
 				{
-					const std::vector<Engine_BlockedPlan>& plans = m_pool->BlockedPlans();
-					const Engine_BlockedPlan& plan = plans[plans.front().k - k];
-					for (const auto& phase : plan.phases)
-					{
-						if (m_threadID<phase.size())
-							for (const Engine_Step& step : phase[m_threadID])
-								m_pool->BlockedStep(step, ts + step.t);
-						m_pool->m_IterateBarrier->wait();
-					}
-					if (m_threadID == 0)
-						m_pool->m_TS_blocked += k;
-				}
-				else
-				{
-					// a flat step at the count the hooks read
-					if (m_threadID == 0)
-					{
-						m_pool->m_Eng->numTS = ts;
-						++m_pool->m_TS_flat;
-					}
+					if (m_threadID<phase.size())
+						for (const Engine_Step& step : phase[m_threadID])
+							m_pool->BlockedStep(step, ts + step.t);
 					m_pool->m_IterateBarrier->wait();
-					m_pool->VoltageHalfStep(0, m_threadID);
-					m_pool->CurrentHalfStep(0, m_threadID);
 				}
-				ts += std::max(k, 1u);
-				left -= std::max(k, 1u);
-				m_pool->m_IterateBarrier->wait();
+				if (m_threadID == 0)
+					m_pool->m_TS_blocked += k;
 			}
-			if (m_threadID == 0)
-				m_pool->m_Eng->numTS = ts;
-			flat = 0;
+			else
+			{
+				// a flat step at the count the hooks read
+				if (m_threadID == 0)
+				{
+					m_pool->m_Eng->numTS = ts;
+					++m_pool->m_TS_flat;
+				}
+				m_pool->m_IterateBarrier->wait();
+				m_pool->VoltageHalfStep(0, m_threadID);
+				m_pool->CurrentHalfStep(0, m_threadID);
+			}
+			ts += std::max(k, 1u);
+			left -= std::max(k, 1u);
+			m_pool->m_IterateBarrier->wait();
 		}
-		else if (m_threadID == 0)
-			m_pool->m_TS_flat += flat;   // the flat sweep, e.g. after the trials chose it
+		if (m_threadID == 0)
+			m_pool->m_Eng->numTS = ts;
+		flat = 0;
+	}
+	else if (m_threadID == 0)
+		m_pool->m_TS_flat += flat;   // the flat sweep, e.g. after the trials chose it
 
-		for (unsigned int iter=0; iter<flat; ++iter)
-		{
+	for (unsigned int iter=0; iter<flat; ++iter)
+	{
+		for (size_t g=0; g<numGrids; ++g)
+			m_pool->VoltageHalfStep(g, m_threadID);
+		m_pool->SyncSubGrids(m_threadID, true);
+
+		for (size_t g=0; g<numGrids; ++g)
+			m_pool->CurrentHalfStep(g, m_threadID);
+		m_pool->SyncSubGrids(m_threadID, false);
+
+		if (m_threadID == 0)
 			for (size_t g=0; g<numGrids; ++g)
-				m_pool->VoltageHalfStep(g, m_threadID);
-			m_pool->SyncSubGrids(m_threadID, true);
-
-			for (size_t g=0; g<numGrids; ++g)
-				m_pool->CurrentHalfStep(g, m_threadID);
-			m_pool->SyncSubGrids(m_threadID, false);
-
-			if (m_threadID == 0)
-				for (size_t g=0; g<numGrids; ++g)
-					++m_pool->m_Grids[g]->numTS; // only the first thread increments numTS
-		}
-
-		m_pool->m_stopBarrier->wait();
+				++m_pool->m_Grids[g]->numTS; // only the first thread increments numTS
 	}
 }
 
@@ -305,8 +308,6 @@ Engine_ThreadPool::Engine_ThreadPool(Engine* eng, unsigned int numThreads)
 {
 	m_Eng = eng;
 	m_thread_group = NULL;
-	m_startBarrier = NULL;
-	m_stopBarrier = NULL;
 	m_IterateBarrier = NULL;
 	m_iterTS = 0;
 	m_Blocked = false;
@@ -321,7 +322,6 @@ Engine_ThreadPool::Engine_ThreadPool(Engine* eng, unsigned int numThreads)
 	m_max_numThreads = AvailableThreads();
 	m_last_speed = 0;
 	m_opt_speed = false;
-	m_stopThreads = false;
 
 	for (Engine* g=eng; g; g=g->GetSubGridEngine())
 		m_Grids.push_back(g);
@@ -346,15 +346,14 @@ Engine_ThreadPool::~Engine_ThreadPool()
 		cout << "Multithreaded engine: " << m_TS_blocked << " timesteps in blocks, " << m_TS_flat << " flat" << endl;
 	StopThreads();
 	delete m_IterateBarrier;
-	delete m_startBarrier;
-	delete m_stopBarrier;
 }
 
 void Engine_ThreadPool::StopThreads()
 {
 	if (m_thread_group==NULL)
 		return;
-	m_thread_group->interrupt_all();
+	m_iterTS = 0;
+	m_IterateBarrier->wait();
 	m_thread_group->join_all(); // wait for termination
 	delete m_thread_group;
 	m_thread_group = NULL;
@@ -436,17 +435,11 @@ void Engine_ThreadPool::ChangeNumThreads(unsigned int numThreads)
 						CheckPlanBox(m_Eng, step.box, !step.volt);
 
 	delete m_IterateBarrier;
-	// make sure all threads are waiting
-	m_IterateBarrier = new Engine_SpinBarrier(m_numThreads); // numThread workers
+	m_IterateBarrier = new Engine_SpinBarrier(m_numThreads);
 
-	delete m_startBarrier;
-	m_startBarrier = new boost::barrier(m_numThreads+1); // numThread workers + 1 controller
-
-	delete m_stopBarrier;
-	m_stopBarrier = new boost::barrier(m_numThreads+1); // numThread workers + 1 controller
-
+	// the first thread is the caller of IterateTS()
 	m_thread_group = new boost::thread_group();
-	for (unsigned int n=0; n<m_numThreads; n++)
+	for (unsigned int n=1; n<m_numThreads; n++)
 	{
 		boost::thread *t = new boost::thread( Engine_ThreadPool_Worker(this,n) );
 		m_thread_group->add_thread( t );
@@ -486,8 +479,8 @@ void Engine_ThreadPool::IterateTS(unsigned int iterTS)
 
 		const std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
 		m_iterTS = n;
-		m_startBarrier->wait(); // start the threads
-		m_stopBarrier->wait(); // wait for the threads to finish <n> time steps
+		m_IterateBarrier->wait(); // start the threads
+		Engine_ThreadPool_Worker(this, 0).Run();
 		if (m_Trying)
 		{
 			const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();

@@ -112,6 +112,9 @@ to what a user notices, in a few lines; the details belong in the commit.
   all threads as well. This makes the default engine faster, and
   `--engine=cpu` if a material reaches into a PML, e.g. a PCB laminate, or
   on a closed cylindrical mesh.
+- The CPU engines run small models several times faster on Linux if they use
+  all CPUs they may run on, e.g. in a container, on a cluster or on a
+  processor without hyper-threading.
 - The setup is 5-10x faster on large models and on those with many primitives,
   most of it runs on all threads now, and openEMS prints how long it took.
 - The setup needs less memory: per million cells the peak drops from 93 to

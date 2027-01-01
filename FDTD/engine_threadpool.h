@@ -67,8 +67,8 @@ public:
 		{
 			if ((i&31)==31)
 				waited = std::chrono::steady_clock::now()-t0;
-			if (waited < std::chrono::microseconds(SPIN_US))
-				Pause();
+			if ((waited < std::chrono::microseconds(SPIN_US)) || ((i&31)!=31))
+				Pause();   // also between two yields: the core's other thread may be the one that works
 			else if (waited < std::chrono::microseconds(YIELD_US))
 				std::this_thread::yield();   // more threads than cores, or a longer wait
 			else
@@ -113,6 +113,10 @@ protected:
 
 //! The worker threads of a CPU engine
 /*!
+  The caller of IterateTS() is the first thread. The others wait for the next call at
+  the barrier of the timesteps, awake for the first milliseconds (Engine_SpinBarrier):
+  threads put to sleep and woken up for every call can end up two on one CPU.
+
   Each thread updates its boxes of a plan (Engine_Plan, the flat sweep split
   along Engine::GetSplitAxis()) with Engine::UpdateVoltages() and
   Engine::UpdateCurrents() and runs the thread-aware hooks of the engine
@@ -193,12 +197,9 @@ protected:
 	//! the timesteps of the next block from timestep \a ts on, at most \a left; below 2: a flat step
 	unsigned int BlockLength(unsigned int ts, unsigned int left) const;
 	boost::thread_group* m_thread_group;
-	boost::barrier* m_startBarrier;
-	boost::barrier* m_stopBarrier;
-	Engine_SpinBarrier* m_IterateBarrier;
-	volatile unsigned int m_iterTS;
-	volatile bool m_stopThreads;
-	unsigned int m_numThreads;       //!< number of worker threads
+	Engine_SpinBarrier* m_IterateBarrier;   //!< of all threads, in the timesteps and before them
+	volatile unsigned int m_iterTS;   //!< the timesteps of IterateTS(), 0 ends the threads
+	unsigned int m_numThreads;       //!< number of worker threads, with the caller of IterateTS()
 	unsigned int m_max_numThreads;   //!< max. number of worker threads
 	bool m_opt_speed;
 	float m_last_speed;
